@@ -14,7 +14,7 @@ internal sealed record ReleaseVersion(Version Version, long Size)
 
 internal sealed class UpdateService(HttpClient client, string publicKey)
 {
-    public const string Repository = "BBin17/he-pedal-curves";
+    public const string Repository = "BBin17/pedalshaper";
     public const string SponsorUrl = "https://github.com/" + Repository + "#sponsor";
     private const string Api = "https://api.github.com/repos/" + Repository + "/releases/latest";
     private const string Downloads = "https://github.com/" + Repository + "/releases/download";

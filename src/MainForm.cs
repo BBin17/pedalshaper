@@ -32,11 +32,14 @@ internal sealed class MainForm : Form
     private readonly NumericUpDown pointInput = Ui.Number(0, 100, "控制点输入百分比");
     private readonly NumericUpDown pointOutput = Ui.Number(0, 100, "控制点输出百分比");
     private readonly PedalTile[] tiles = Enum.GetValues<Pedal>().Select(pedal => new PedalTile(pedal)).ToArray();
-    private readonly TrackBar simulator = new()
-    {
-        Minimum = 0, Maximum = 100, Value = 50, TickStyle = TickStyle.None, Dock = DockStyle.Fill,
-        AutoSize = false, Height = 28, Margin = new Padding(0), AccessibleName = "模拟踩踏百分比"
-    };
+    private readonly Panel viewport = new() { Dock = DockStyle.Fill, Margin = new Padding(0), AutoScroll = true };
+    private TableLayoutPanel page = null!;
+    private TableLayoutPanel workspace = null!;
+    private TableLayoutPanel editor = null!;
+    private TableLayoutPanel inspector = null!;
+    private FlowLayoutPanel controller = null!;
+    private bool reflowing;
+    private bool? compactLayout;
     private readonly Label readings = Ui.Label("", Ui.Muted, 9);
     private readonly System.Windows.Forms.Timer refreshTimer = new() { Interval = 33 };
     private readonly System.Windows.Forms.Timer saveTimer = new() { Interval = 400 };
@@ -57,14 +60,16 @@ internal sealed class MainForm : Form
 
     public MainForm(bool previewOnly = false)
     {
+        SuspendLayout();
         this.previewOnly = previewOnly;
         Text = "PedalShaper";
         Font = Ui.Body();
         ForeColor = Ui.Text;
         BackColor = Ui.Background;
         StartPosition = FormStartPosition.CenterScreen;
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(925, 695);
+        MinimumSize = new Size(620, 395);
         ClientSize = new Size(1110, 731);
 
         if (!previewOnly)
@@ -87,11 +92,17 @@ internal sealed class MainForm : Form
         Controls.Add(BuildLayout());
         BindEvents();
         RefreshLanguage();
+        ResumeLayout(true);
+        viewport.ClientSizeChanged += (_, _) => ReflowLayout();
+        DpiChanged += (_, _) => BeginInvoke(ReflowLayout);
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
+        var workArea = Screen.FromControl(this).WorkingArea;
+        Size = new Size(Math.Min(Width, workArea.Width), Math.Min(Height, workArea.Height));
+        ReflowLayout();
         if (previewOnly) return;
         engine = new InputEngine(Handle);
         DiscoverDevices();
@@ -100,19 +111,22 @@ internal sealed class MainForm : Form
 
     private TableLayoutPanel BuildLayout()
     {
-        var page = new TableLayoutPanel
+        var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
+        shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        page = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(24, 18, 24, 14), ColumnCount = 1, RowCount = 5
+            Dock = DockStyle.Top, Padding = new Padding(18, 18, 18, 8), ColumnCount = 1, RowCount = 4,
+            Margin = new Padding(0), Height = 675
         };
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 63));
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
 
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 332));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 312));
         var brand = Ui.Label("PedalShaper", size: 27, bold: true);
         brand.Font = new Font("Segoe UI", 27, FontStyle.Bold);
         brand.ForeColor = Ui.Accent;
@@ -124,7 +138,8 @@ internal sealed class MainForm : Form
         header.Controls.Add(actions, 1, 0);
         page.Controls.Add(header, 0, 0);
 
-        var controller = Ui.Flow();
+        controller = Ui.Flow();
+        controller.WrapContents = true;
         controller.BackColor = Ui.Panel;
         controller.Padding = new Padding(13, 7, 8, 0);
         controller.Margin = new Padding(0, 0, 0, 12);
@@ -145,20 +160,19 @@ internal sealed class MainForm : Form
         }
         page.Controls.Add(pedals, 0, 2);
 
-        var workspace = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        workspace = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 264));
 
-        var editor = new TableLayoutPanel
+        editor = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, BackColor = Ui.Panel, ColumnCount = 1, RowCount = 5,
+            Dock = DockStyle.Fill, BackColor = Ui.Panel, ColumnCount = 1, RowCount = 4,
             Padding = new Padding(13, 10, 13, 8), Margin = new Padding(0, 0, 10, 0)
         };
         editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
         editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         editor.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
-        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
         editor.Controls.Add(curveTitle, 0, 0);
         var presets = Ui.Flow();
         foreach (var (chinese, english, preset) in new[]
@@ -177,10 +191,9 @@ internal sealed class MainForm : Form
         editor.Controls.Add(chart, 0, 2);
         readings.Margin = new Padding(4, 4, 0, 0);
         editor.Controls.Add(readings, 0, 3);
-        editor.Controls.Add(simulator, 0, 4);
         workspace.Controls.Add(editor, 0, 0);
 
-        var inspector = new TableLayoutPanel
+        inspector = new TableLayoutPanel
         {
             Dock = DockStyle.Fill, BackColor = Ui.Panel, ColumnCount = 1, RowCount = 8,
             Padding = new Padding(14, 12, 12, 0), Margin = new Padding(0)
@@ -215,18 +228,62 @@ internal sealed class MainForm : Form
         workspace.Controls.Add(inspector, 1, 0);
         page.Controls.Add(workspace, 0, 3);
 
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 12, 0, 0) };
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(18, 10, 18, 0) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154));
         var outputControls = Ui.Flow();
+        outputControls.WrapContents = true;
         Ui.AddCaption(outputControls, "vJoy 设备", "vJoy device");
         outputControls.Controls.Add(outputId);
         outputStatus.Margin = new Padding(5, 8, 0, 0);
         outputControls.Controls.Add(outputStatus);
         footer.Controls.Add(outputControls, 0, 0);
         footer.Controls.Add(arm, 1, 0);
-        page.Controls.Add(footer, 0, 4);
-        return page;
+        viewport.Controls.Add(page);
+        shell.Controls.Add(viewport, 0, 0);
+        shell.Controls.Add(footer, 0, 1);
+        return shell;
+    }
+
+    private void ReflowLayout()
+    {
+        if (!IsHandleCreated || reflowing) return;
+        reflowing = true;
+        try
+        {
+            bool compact = ClientSize.Width < Ui.Pixels(this, 820);
+            page.RowStyles[1].Height = Ui.Pixels(this, compact ? 88 : 63);
+            devices.Width = Ui.Pixels(this, compact ? 190 : 265);
+            controller.SetFlowBreak(calibrate, compact);
+            if (compactLayout != compact)
+            {
+                workspace.SuspendLayout();
+                workspace.Controls.Clear();
+                workspace.ColumnStyles.Clear();
+                workspace.RowStyles.Clear();
+                workspace.ColumnCount = compact ? 1 : 2;
+                workspace.RowCount = compact ? 2 : 1;
+                workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                workspace.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+                editor.Margin = compact ? new Padding(0, 0, 0, Ui.Pixels(this, 10)) :
+                    new Padding(0, 0, Ui.Pixels(this, 10), 0);
+                if (compact)
+                    workspace.RowStyles.Add(new RowStyle(SizeType.Absolute, Ui.Pixels(this, 330)));
+                else
+                    workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, Ui.Pixels(this, 264)));
+                workspace.Controls.Add(editor, 0, 0);
+                workspace.Controls.Add(inspector, compact ? 0 : 1, compact ? 1 : 0);
+                workspace.ResumeLayout(true);
+                compactLayout = compact;
+            }
+            if (compact) workspace.RowStyles[1].Height = Ui.Pixels(this, 330);
+            else workspace.ColumnStyles[1].Width = Ui.Pixels(this, 264);
+            page.Height = Math.Max(viewport.ClientSize.Height, Ui.Pixels(this, compact ? 880 : 650));
+        }
+        finally
+        {
+            reflowing = false;
+        }
     }
 
     private PedalCurve CurrentCurve => settings.Get(selectedPedal).Curve;
@@ -263,7 +320,6 @@ internal sealed class MainForm : Form
         {
             if (!configuring) chart.SetPoint(chart.SelectedPoint with { Y = (double)pointOutput.Value / 100 });
         };
-        simulator.ValueChanged += (_, _) => RefreshReadings();
         outputId.ValueChanged += (_, _) => { StopOutput(); MarkDirty(); };
         arm.Click += (_, _) => ToggleOutput();
         calibrate.Click += (_, _) => Calibrate();
@@ -290,7 +346,6 @@ internal sealed class MainForm : Form
         upper.AccessibleName = Language.Text("末端死区百分比", "End deadzone percent");
         pointInput.AccessibleName = Language.Text("控制点输入百分比", "Control point input percent");
         pointOutput.AccessibleName = Language.Text("控制点输出百分比", "Control point output percent");
-        simulator.AccessibleName = Language.Text("模拟踩踏百分比", "Simulated pedal input percent");
         calibrate.Text = Language.Text("校准踏板", "Calibrate");
         if (!updating) update.Text = Language.Text("检查更新", "Check updates");
         foreach (var tile in tiles) tile.RefreshLanguage();
@@ -391,8 +446,7 @@ internal sealed class MainForm : Form
         bool connected = sample.Connected && selectedDevice != Guid.Empty && sample.Device == selectedDevice;
         var map = settings.Get(selectedPedal).Map;
         var measured = map is not null && connected;
-        double fakeInput = simulator.Value / 100d;
-        var reading = measured ? sample.Get(selectedPedal) : new PedalReading(fakeInput, CurrentCurve.Evaluate(fakeInput));
+        var reading = measured ? sample.Get(selectedPedal) : (PedalReading?)null;
         for (var i = 0; i < tiles.Length; i++)
         {
             var pedal = (Pedal)i;
@@ -405,10 +459,9 @@ internal sealed class MainForm : Form
         axisStatus.Text = map is not null ? Language.Text($"输入 {AxisValues.Name(map.Axis)} 轴 → vJoy {Ui.Axis(selectedPedal)} 轴",
             $"{AxisValues.Name(map.Axis)} → vJoy {Ui.Axis(selectedPedal)}") :
             Language.Text($"输出 vJoy {Ui.Axis(selectedPedal)} 轴", $"vJoy {Ui.Axis(selectedPedal)} output");
-        var inputLabel = measured ? Language.Text("实时踩踏", "Live input") : Language.Text("模拟踩踏", "Simulated input");
-        var outputLabel = sample.OutputActive && measured ? Language.Text("游戏输出", "Game output") : Language.Text("曲线输出", "Curve output");
-        readings.Text = $"{inputLabel} {reading.Input:P0}     |     {outputLabel} {reading.Output:P0}";
-        simulator.Enabled = !measured;
+        readings.Text = reading is { } live
+            ? Language.Text($"实时踩踏 {live.Input:P0}   |   输出 {live.Output:P0}", $"Live input {live.Input:P0}   |   Output {live.Output:P0}")
+            : "";
         chart.ShowReading(reading);
         calibrate.Enabled = connected;
         outputId.Enabled = armToken == 0 || sample.OutputError is not null;
@@ -492,7 +545,10 @@ internal sealed class MainForm : Form
             });
             var installer = await service.DownloadAsync(release, progress, token);
             if (IsDisposed || token.IsCancellationRequested) return;
-            var launch = new ProcessStartInfo(installer) { UseShellExecute = true };
+            var launch = new ProcessStartInfo(installer)
+            {
+                UseShellExecute = true, Arguments = Language.Chinese ? "/LANG=zhcn" : "/LANG=en"
+            };
             using var process = Process.Start(launch) ?? throw new InvalidOperationException("Installer did not start.");
             Close();
         }

@@ -16,9 +16,11 @@ internal sealed class CalibrationForm : Form
 
     public CalibrationForm(Guid device, Func<EngineSample> read)
     {
+        SuspendLayout();
         this.device = device;
         this.read = read;
         Text = Language.Text("校准踏板", "Pedal calibration");
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(516, 300);
         FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -51,6 +53,7 @@ internal sealed class CalibrationForm : Form
         record.Click += (_, _) => CapturePosition();
         skip.Click += (_, _) => FinishOrAdvance();
         ShowStep();
+        ResumeLayout(true);
     }
 
     public AxisMap? GetMap(Pedal pedal) => maps[(int)pedal];

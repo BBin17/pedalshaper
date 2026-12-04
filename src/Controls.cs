@@ -15,6 +15,7 @@ internal static class Ui
     public static readonly Color AccentWash = Color.FromArgb(227, 239, 254);
     public static readonly Color Amber = Color.FromArgb(149, 63, 12);
 
+    public static int Pixels(Control control, int logical) => (int)Math.Round(logical * control.DeviceDpi / 96d);
     public static Font Body(float size = 10, FontStyle style = FontStyle.Regular) => new("Microsoft YaHei UI", size, style);
     public static Font Numeric(float size, FontStyle style = FontStyle.Regular) => new("Consolas", size, style);
 
@@ -156,15 +157,22 @@ internal sealed class PedalTile : Button
         using var number = Ui.Numeric(19, FontStyle.Bold);
         g.FillRectangle(panel, bounds);
         g.DrawRectangle(border, 0, 0, Width - 1, Height - 1);
-        if (selected) g.FillRectangle(accent, 0, 0, 3, Height);
-        TextRenderer.DrawText(g, Ui.Name(pedal), nameFont, new Point(13, 9), Ui.Text);
+        int pad = Ui.Pixels(this, 13);
+        int trackY = Height - Ui.Pixels(this, 12);
+        if (selected) g.FillRectangle(accent, 0, 0, Ui.Pixels(this, 3), Height);
+        TextRenderer.DrawText(g, Ui.Name(pedal), nameFont, new Point(pad, Ui.Pixels(this, 8)), Ui.Text);
         TextRenderer.DrawText(g, available ? Language.Text($"{input:0}% 输入", $"{input:0}% input") : mapping,
-            infoFont, new Point(13, 36), Ui.Muted);
+            infoFont, new Point(pad, Ui.Pixels(this, 35)), Ui.Muted);
         TextRenderer.DrawText(g, available ? $"{output:0}%" : "—", number,
-            new Rectangle(75, 8, Width - 88, 34), available ? Ui.Accent : Ui.Muted,
+            new Rectangle(Ui.Pixels(this, 64), Ui.Pixels(this, 7), Math.Max(1, Width - Ui.Pixels(this, 77)), Ui.Pixels(this, 33)),
+            available ? Ui.Accent : Ui.Muted,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-        if (available) g.FillRectangle(track, 13, Height - 14, Width - 26, 3);
-        if (available) g.FillRectangle(accent, 13, Height - 14, (float)((Width - 26) * output / 100), 3);
+        if (available && Width > 2 * pad)
+        {
+            int trackHeight = Ui.Pixels(this, 3);
+            g.FillRectangle(track, pad, trackY, Width - 2 * pad, trackHeight);
+            g.FillRectangle(accent, pad, trackY, (float)((Width - 2 * pad) * output / 100), trackHeight);
+        }
     }
 }
 
@@ -210,7 +218,7 @@ internal sealed class CurveControl : Control
         get
         {
             var scale = DeviceDpi / 96f;
-            return new(63 * scale, 39 * scale, Math.Max(1, Width - 95 * scale), Math.Max(1, Height - 92 * scale));
+            return new(63 * scale, 39 * scale, Math.Max(1, Width - 149 * scale), Math.Max(1, Height - 92 * scale));
         }
     }
 
@@ -265,18 +273,19 @@ internal sealed class CurveControl : Control
     {
         var g = e.Graphics;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        int Px(int logical) => Ui.Pixels(this, logical);
         var bounds = Plot;
         using var grid = new Pen(Ui.Border);
         using var reference = new Pen(Color.FromArgb(116, 137, 164)) { DashStyle = DashStyle.Dash };
-        using var accent = new Pen(Ui.Accent, 2.7f) { LineJoin = LineJoin.Round };
-        using var secondaryPoint = new Pen(Ui.Accent, 1.3f);
+        using var accent = new Pen(Ui.Accent, 2.7f * DeviceDpi / 96f) { LineJoin = LineJoin.Round };
+        using var secondaryPoint = new Pen(Ui.Accent, 1.3f * DeviceDpi / 96f);
         using var pointBrush = new SolidBrush(Ui.Accent);
         using var inner = new SolidBrush(Ui.Chart);
         using var deadzone = new SolidBrush(Color.FromArgb(29, 217, 131, 49));
         using var curveFill = new SolidBrush(Color.FromArgb(17, Ui.Accent));
         using var ticks = Ui.Numeric(10);
         using var labelFont = Ui.Body(10);
-        TextRenderer.DrawText(g, Language.Text("游戏输出", "Game output"), labelFont, new Point((int)bounds.Left, 10), Ui.Muted);
+        TextRenderer.DrawText(g, Language.Text("游戏输出", "Game output"), labelFont, new Point((int)bounds.Left, Px(10)), Ui.Muted);
 
         var lowerEdge = At(curve.InputAt(0), 0);
         var upperEdge = At(curve.InputAt(1), 0);
@@ -290,14 +299,14 @@ internal sealed class CurveControl : Control
             var text = value.ToString("P0", CultureInfo.InvariantCulture).Replace(" ", "");
             g.DrawLine(grid, left, At(1, value));
             g.DrawLine(grid, bottom, At(value, 1));
-            TextRenderer.DrawText(g, text, ticks, new Rectangle(0, (int)left.Y - 10, (int)bounds.Left - 9, 20),
+            TextRenderer.DrawText(g, text, ticks, new Rectangle(0, (int)left.Y - Px(12), (int)bounds.Left - Px(9), Px(24)),
                 Ui.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, text, ticks, new Rectangle((int)bottom.X - 25, (int)bounds.Bottom + 5, 50, 21),
+            TextRenderer.DrawText(g, text, ticks, new Rectangle((int)bottom.X - Px(26), (int)bounds.Bottom + Px(5), Px(52), Px(24)),
                 Ui.Muted, TextFormatFlags.HorizontalCenter);
         }
         g.DrawLine(reference, At(0, 0), At(1, 1));
         TextRenderer.DrawText(g, Language.Text("踏板输入", "Pedal input"), labelFont,
-            new Rectangle((int)bounds.Left, Height - 25, (int)bounds.Width, 20), Ui.Muted,
+            new Rectangle((int)bounds.Left, Height - Px(25), (int)bounds.Width, Px(24)), Ui.Muted,
             TextFormatFlags.HorizontalCenter);
 
         curvePath ??= CreateCurvePath();
@@ -311,7 +320,7 @@ internal sealed class CurveControl : Control
         {
             if (index == selectedPoint) continue;
             var point = HandleAt(index);
-            const float radius = 4.1f;
+            float radius = Px(4);
             var box = new RectangleF(point.X - radius, point.Y - radius, radius * 2, radius * 2);
             g.FillEllipse(inner, box);
             g.DrawEllipse(secondaryPoint, box);
@@ -320,15 +329,32 @@ internal sealed class CurveControl : Control
         if (feedback is { } reading)
         {
             var current = At(reading.Input, reading.Output);
-            g.DrawEllipse(secondaryPoint, current.X - 7, current.Y - 7, 14, 14);
+            g.DrawEllipse(secondaryPoint, current.X - Px(7), current.Y - Px(7), Px(14), Px(14));
         }
 
         var chosen = HandleAt(selectedPoint);
-        g.FillEllipse(inner, chosen.X - 7, chosen.Y - 7, 14, 14);
-        g.DrawEllipse(accent, chosen.X - 6, chosen.Y - 6, 12, 12);
-        g.FillEllipse(pointBrush, chosen.X - 2.5f, chosen.Y - 2.5f, 5, 5);
+        g.FillEllipse(inner, chosen.X - Px(7), chosen.Y - Px(7), Px(14), Px(14));
+        g.DrawEllipse(accent, chosen.X - Px(6), chosen.Y - Px(6), Px(12), Px(12));
+        g.FillEllipse(pointBrush, chosen.X - Px(2), chosen.Y - Px(2), Px(4), Px(4));
 
-        if (Focused) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -3, -3), Ui.Accent, Ui.Chart);
+        var meter = new RectangleF(bounds.Right + Px(42), bounds.Top, Px(13), bounds.Height);
+        using var meterTrack = new SolidBrush(Ui.AccentWash);
+        g.FillRectangle(meterTrack, meter);
+        if (feedback is { } live)
+        {
+            float filled = meter.Height * (float)Math.Clamp(live.Output, 0, 1);
+            g.FillRectangle(pointBrush, meter.Left, meter.Bottom - filled, meter.Width, filled);
+        }
+        int meterLabelLeft = (int)bounds.Right + Px(14);
+        int meterLabelWidth = Width - meterLabelLeft;
+        TextRenderer.DrawText(g, Language.Text("输出预览", "Preview"), labelFont,
+            new Rectangle(meterLabelLeft, Px(10), meterLabelWidth, Px(24)), Ui.Muted,
+            TextFormatFlags.HorizontalCenter);
+        TextRenderer.DrawText(g, feedback is { } preview ? preview.Output.ToString("P0") : "—", ticks,
+            new Rectangle(meterLabelLeft, (int)bounds.Bottom + Px(5), meterLabelWidth, Px(24)), Ui.Accent,
+            TextFormatFlags.HorizontalCenter);
+
+        if (Focused) ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(ClientRectangle, -Px(3), -Px(3)), Ui.Accent, Ui.Chart);
     }
 
     private int HitTest(Point location)

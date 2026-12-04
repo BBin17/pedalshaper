@@ -2,12 +2,12 @@
 
 给老款 Heusinkveld Pro 和使用原装控制盒的 Ultimate 用的 Windows 踏板曲线工具。油门、刹车、离合各有独立的实时读数、平滑曲线、预设和死区。每块踏板支持 6 个节点，包含 0% 起点、4 个中间点和可调输出上限的终点。中英文界面可即时切换。
 
-[下载 Windows x64 安装包](https://github.com/BBin17/he-pedal-curves/releases/latest) · [English](#english) · [赞助](#sponsor)
+[下载 Windows x64 安装包](https://github.com/BBin17/pedalshaper/releases/latest) · [English](#english) · [赞助](#sponsor)
 
 ## 使用
 
 1. 打开 PedalShaper，在下拉框选控制盒。点「校准踏板」，分别记录松开和踩到目标上限的位置。两踏板套装可以跳过离合。
-2. 选择踏板并拖动控制点。双击曲线区添加点位，右键点位或按 Delete 删除。在右侧可输入精确的输入和输出百分比。模拟滑块可以在踏板未连接或未校准时试曲线。配置按设备自动保存。
+2. 选择踏板并拖动控制点。双击曲线区添加点位，右键点位或按 Delete 删除。在右侧可输入精确的输入和输出百分比。校准后，曲线右侧的预览条会实时显示当前踏板的曲线输出。配置按设备自动保存。
 3. 游戏输出需要安装 [签名版 vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)。在 Configure vJoy 中为一个专用虚拟设备打开 X、Y、Z，选同一个设备编号，然后点「启动游戏输出」。
 4. 在游戏中把油门、刹车、离合分别绑定到 vJoy 的 X、Y、Z 轴。游戏内曲线设为线性。如果游戏自动选中实体踏板，可以用 [HidHide](https://github.com/nefarius/HidHide/releases) 只对游戏隐藏实体设备，并允许 PedalShaper 读取它。
 
