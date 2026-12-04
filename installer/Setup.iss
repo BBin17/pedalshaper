@@ -1,5 +1,5 @@
-#define AppVersion "0.1.0"
-#define AppName "HE Pedal Curves"
+#define AppVersion "0.2.0"
+#define AppName "PedalShaper"
 [Setup]
 AppId={{136C8CA4-88C6-4724-A74D-90E58DC5475C}
 AppName={#AppName}
@@ -31,5 +31,8 @@ Source: "..\artifacts\publish\notices\*"; DestDir: "{app}\notices"; Flags: ignor
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\HePedalCurves.exe"
 
+[InstallDelete]
+Type: files; Name: "{autoprograms}\HE Pedal Curves.lnk"
+
 [Run]
-Filename: "{app}\HePedalCurves.exe"; Description: "Open HE Pedal Curves"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\HePedalCurves.exe"; Description: "Open PedalShaper"; Flags: nowait postinstall skipifsilent

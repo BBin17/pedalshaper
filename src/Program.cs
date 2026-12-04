@@ -8,8 +8,7 @@ internal static class Program
         using var instance = new Mutex(true, "Local\\HePedalCurves", out bool first);
         if (!first)
         {
-            MessageBox.Show(Language.Text("HE 踏板曲线已经在运行。", "HE Pedal Curves is already running."),
-                Language.Text("HE 踏板曲线", "HE Pedal Curves"));
+            MessageBox.Show(Language.Text("PedalShaper 已经在运行。", "PedalShaper is already running."), "PedalShaper");
             return;
         }
 

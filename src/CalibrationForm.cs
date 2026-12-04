@@ -5,7 +5,7 @@ internal sealed class CalibrationForm : Form
     private readonly Func<EngineSample> read;
     private readonly Guid device;
     private readonly AxisMap?[] maps = new AxisMap?[3];
-    private readonly Label stepLabel = Ui.Label("", Ui.Mint, 10, true);
+    private readonly Label stepLabel = Ui.Label("", Ui.Accent, 10, true);
     private readonly Label heading = Ui.Label("", size: 20, bold: true);
     private readonly Label instruction = Ui.Label("", Ui.Muted);
     private readonly Label status = Ui.Label("", Ui.Amber, 9);

@@ -9,9 +9,9 @@ internal sealed class MainForm : Form
 {
     private readonly ComboBox devices = new()
     {
-        DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat,
-        BackColor = Ui.Panel, ForeColor = Ui.Text, Width = 348,
-        AccessibleName = "输入设备", Margin = new Padding(0, 4, 8, 0), DropDownWidth = 440
+        DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Standard,
+        BackColor = Ui.Panel, ForeColor = Ui.Text, Width = 265,
+        AccessibleName = "输入设备", Margin = new Padding(0, 6, 8, 0), DropDownWidth = 440
     };
     private readonly Label deviceStatus = Ui.Label("选择踏板控制盒", Ui.Muted, 9);
     private readonly Label curveTitle = Ui.Label("刹车输出曲线", size: 17, bold: true);
@@ -26,6 +26,11 @@ internal sealed class MainForm : Form
     private readonly NumericUpDown lower = Ui.Number(0, 30, "起始死区百分比");
     private readonly NumericUpDown upper = Ui.Number(0, 30, "末端死区百分比");
     private readonly CurveControl chart = new();
+    private readonly Button addPoint = Ui.Button("添加点", 108).Caption("+ 添加点", "+ Add point");
+    private readonly Button removePoint = Ui.Button("删除点", 108).Caption("删除点", "Remove point");
+    private readonly Label pointCount = Ui.Label("", Ui.Muted, 9);
+    private readonly NumericUpDown pointInput = Ui.Number(0, 100, "控制点输入百分比");
+    private readonly NumericUpDown pointOutput = Ui.Number(0, 100, "控制点输出百分比");
     private readonly PedalTile[] tiles = Enum.GetValues<Pedal>().Select(pedal => new PedalTile(pedal)).ToArray();
     private readonly TrackBar simulator = new()
     {
@@ -53,14 +58,14 @@ internal sealed class MainForm : Form
     public MainForm(bool previewOnly = false)
     {
         this.previewOnly = previewOnly;
-        Text = "HE 踏板曲线";
+        Text = "PedalShaper";
         Font = Ui.Body();
         ForeColor = Ui.Text;
         BackColor = Ui.Background;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        MinimumSize = new Size(920, 675);
-        ClientSize = new Size(1060, 725);
+        MinimumSize = new Size(925, 695);
+        ClientSize = new Size(1110, 731);
 
         if (!previewOnly)
         {
@@ -73,6 +78,12 @@ internal sealed class MainForm : Form
         Language.Selection = preferences.Language;
         if (preferences.Devices.TryGetValue(Guid.Empty, out var demo)) settings = demo;
         outputId.Value = preferences.OutputId;
+        foreach (var coordinate in new[] { pointInput, pointOutput })
+        {
+            coordinate.DecimalPlaces = 1;
+            coordinate.Increment = .1m;
+            coordinate.Width = 68;
+        }
         Controls.Add(BuildLayout());
         BindEvents();
         RefreshLanguage();
@@ -91,63 +102,63 @@ internal sealed class MainForm : Form
     {
         var page = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(24, 20, 24, 15), ColumnCount = 2, RowCount = 3
+            Dock = DockStyle.Fill, Padding = new Padding(24, 18, 24, 14), ColumnCount = 1, RowCount = 5
         };
-        page.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 216));
-        page.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 101));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 62));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 63));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 59));
+        page.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
 
-        var header = new TableLayoutPanel
-        {
-            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0, 0, 0, 13)
-        };
+        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 450));
-        header.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        header.Controls.Add(Ui.Label("HE 踏板曲线", size: 23, bold: true).Caption("HE 踏板曲线", "HE Pedal Curves"), 0, 0);
-        var refresh = Ui.Button("刷新设备", 86).Caption("刷新设备", "Refresh");
-        refresh.Click += (_, _) => DiscoverDevices();
-        var inputControls = Ui.Flow();
-        inputControls.Controls.AddRange([devices, refresh]);
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 332));
+        var brand = Ui.Label("PedalShaper", size: 27, bold: true);
+        brand.Font = new Font("Segoe UI", 27, FontStyle.Bold);
+        brand.ForeColor = Ui.Accent;
+        header.Controls.Add(brand, 0, 0);
         var actions = Ui.Flow();
+        actions.Padding = new Padding(0, 5, 0, 0);
         actions.FlowDirection = FlowDirection.RightToLeft;
         actions.Controls.AddRange([language, support, update]);
         header.Controls.Add(actions, 1, 0);
-        header.Controls.Add(inputControls, 1, 1);
-        deviceStatus.Margin = new Padding(0, 10, 8, 0);
-        header.Controls.Add(deviceStatus, 0, 1);
         page.Controls.Add(header, 0, 0);
-        page.SetColumnSpan(header, 2);
 
-        var side = new TableLayoutPanel
+        var controller = Ui.Flow();
+        controller.BackColor = Ui.Panel;
+        controller.Padding = new Padding(13, 7, 8, 0);
+        controller.Margin = new Padding(0, 0, 0, 12);
+        Ui.AddCaption(controller, "踏板设备", "Controller");
+        var refresh = Ui.Button("刷新", 72).Caption("刷新", "Refresh");
+        refresh.Click += (_, _) => DiscoverDevices();
+        controller.Controls.AddRange([devices, refresh, calibrate]);
+        deviceStatus.Margin = new Padding(5, 9, 0, 0);
+        controller.Controls.Add(deviceStatus);
+        page.Controls.Add(controller, 0, 1);
+
+        var pedals = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0) };
+        for (int i = 0; i < tiles.Length; i++)
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 6, Margin = new Padding(0, 0, 19, 0)
-        };
-        side.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
-        for (var i = 0; i < 3; i++) side.RowStyles.Add(new RowStyle(SizeType.Absolute, 83));
-        side.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
-        side.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        side.Controls.Add(Ui.Label("踏板", Ui.Muted, 9, true).Caption("踏板", "Pedals"), 0, 0);
-        for (var i = 0; i < tiles.Length; i++) side.Controls.Add(tiles[i], 0, i + 1);
-        calibrate.Dock = DockStyle.Fill;
-        calibrate.Margin = new Padding(0, 4, 0, 5);
-        side.Controls.Add(calibrate, 0, 4);
-        page.Controls.Add(side, 0, 1);
+            pedals.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / tiles.Length));
+            tiles[i].Margin = new Padding(0, 0, i == tiles.Length - 1 ? 0 : 10, 10);
+            pedals.Controls.Add(tiles[i], i, 0);
+        }
+        page.Controls.Add(pedals, 0, 2);
+
+        var workspace = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 264));
 
         var editor = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7, Margin = new Padding(0)
+            Dock = DockStyle.Fill, BackColor = Ui.Panel, ColumnCount = 1, RowCount = 5,
+            Padding = new Padding(13, 10, 13, 8), Margin = new Padding(0, 0, 10, 0)
         };
-        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 37));
-        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
+        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 35));
+        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
         editor.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));
         editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));
-        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
-        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
-        editor.RowStyles.Add(new RowStyle(SizeType.Absolute, 45));
         editor.Controls.Add(curveTitle, 0, 0);
         var presets = Ui.Flow();
         foreach (var (chinese, english, preset) in new[]
@@ -156,38 +167,65 @@ internal sealed class MainForm : Form
             ("前段灵敏", "Fast start", CurvePreset.Fast)
         })
         {
-            var button = Ui.Button(chinese, 92).Caption(chinese, english);
-            button.Click += (_, _) => UpdateCurve(CurrentCurve with { Points = PedalCurve.PresetPoints(preset) });
+            var button = Ui.Button(chinese, 88).Caption(chinese, english);
+            button.Click += (_, _) => UpdateCurve(CurrentCurve.WithPreset(preset));
             presets.Controls.Add(button);
         }
-        axisStatus.Margin = new Padding(5, 9, 0, 0);
+        axisStatus.Margin = new Padding(5, 8, 0, 0);
         presets.Controls.Add(axisStatus);
         editor.Controls.Add(presets, 0, 1);
         editor.Controls.Add(chart, 0, 2);
-        var chartHint = Ui.Label("", Ui.Muted, 8.5f).Caption("拖动方点调整曲线。虚线是线性参考。",
-            "Drag the control points. The dashed line shows a 1:1 response.");
-        chartHint.Margin = new Padding(2, 5, 0, 0);
-        editor.Controls.Add(chartHint, 0, 3);
-        readings.Margin = new Padding(2, 7, 0, 0);
-        editor.Controls.Add(readings, 0, 4);
-        editor.Controls.Add(simulator, 0, 5);
-        var deadzones = Ui.Flow();
-        Ui.AddCaption(deadzones, "起始死区（%）", "Start deadzone (%)");
-        deadzones.Controls.Add(lower);
-        Ui.AddCaption(deadzones, "末端死区（%）", "End deadzone (%)");
-        deadzones.Controls.Add(upper);
-        editor.Controls.Add(deadzones, 0, 6);
-        page.Controls.Add(editor, 1, 1);
+        readings.Margin = new Padding(4, 4, 0, 0);
+        editor.Controls.Add(readings, 0, 3);
+        editor.Controls.Add(simulator, 0, 4);
+        workspace.Controls.Add(editor, 0, 0);
 
-        var footer = Ui.Flow();
-        footer.Padding = new Padding(0, 13, 0, 0);
-        Ui.AddCaption(footer, "vJoy 设备", "vJoy device");
-        footer.Controls.Add(outputId);
-        footer.Controls.Add(arm);
+        var inspector = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, BackColor = Ui.Panel, ColumnCount = 1, RowCount = 8,
+            Padding = new Padding(14, 12, 12, 0), Margin = new Padding(0)
+        };
+        foreach (int height in new[] { 31, 29, 44, 44, 55, 32, 42, 42 })
+            inspector.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        inspector.Controls.Add(Ui.Label("", size: 13, bold: true).Caption("控制点", "Control points"), 0, 0);
+        inspector.Controls.Add(pointCount, 0, 1);
+        var coordinates = Ui.Flow();
+        Ui.AddCaption(coordinates, "入 %", "In %");
+        coordinates.Controls.Add(pointInput);
+        Ui.AddCaption(coordinates, "出 %", "Out %");
+        coordinates.Controls.Add(pointOutput);
+        inspector.Controls.Add(coordinates, 0, 2);
+        var edit = Ui.Flow();
+        edit.Controls.AddRange([addPoint, removePoint]);
+        inspector.Controls.Add(edit, 0, 3);
+        var chartHint = Ui.Label("", Ui.Muted, 8.5f).Caption(
+            "双击曲线区添加，拖动调整。\n右键点位或按 Delete 删除。",
+            "Double-click to add. Drag to move.\nRight-click or press Delete.");
+        chartHint.MaximumSize = new Size(235, 0);
+        inspector.Controls.Add(chartHint, 0, 4);
+        inspector.Controls.Add(Ui.Label("", size: 13, bold: true).Caption("死区", "Deadzones"), 0, 5);
+        var startDeadzone = Ui.Flow();
+        Ui.AddCaption(startDeadzone, "起始（%）", "Start (%)");
+        startDeadzone.Controls.Add(lower);
+        inspector.Controls.Add(startDeadzone, 0, 6);
+        var endDeadzone = Ui.Flow();
+        Ui.AddCaption(endDeadzone, "末端（%）", "End (%)");
+        endDeadzone.Controls.Add(upper);
+        inspector.Controls.Add(endDeadzone, 0, 7);
+        workspace.Controls.Add(inspector, 1, 0);
+        page.Controls.Add(workspace, 0, 3);
+
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(0, 12, 0, 0) };
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154));
+        var outputControls = Ui.Flow();
+        Ui.AddCaption(outputControls, "vJoy 设备", "vJoy device");
+        outputControls.Controls.Add(outputId);
         outputStatus.Margin = new Padding(5, 8, 0, 0);
-        footer.Controls.Add(outputStatus);
-        page.Controls.Add(footer, 0, 2);
-        page.SetColumnSpan(footer, 2);
+        outputControls.Controls.Add(outputStatus);
+        footer.Controls.Add(outputControls, 0, 0);
+        footer.Controls.Add(arm, 1, 0);
+        page.Controls.Add(footer, 0, 4);
         return page;
     }
 
@@ -214,6 +252,17 @@ internal sealed class MainForm : Form
             if (!configuring) UpdateCurve(CurrentCurve with { UpperDeadzone = upper.Value });
         };
         chart.CurveChanged += UpdateCurve;
+        chart.SelectionChanged += RefreshPointControls;
+        addPoint.Click += (_, _) => chart.AddPoint();
+        removePoint.Click += (_, _) => chart.RemovePoint();
+        pointInput.ValueChanged += (_, _) =>
+        {
+            if (!configuring) chart.SetPoint(chart.SelectedPoint with { X = CurrentCurve.MapInput((double)pointInput.Value / 100) });
+        };
+        pointOutput.ValueChanged += (_, _) =>
+        {
+            if (!configuring) chart.SetPoint(chart.SelectedPoint with { Y = (double)pointOutput.Value / 100 });
+        };
         simulator.ValueChanged += (_, _) => RefreshReadings();
         outputId.ValueChanged += (_, _) => { StopOutput(); MarkDirty(); };
         arm.Click += (_, _) => ToggleOutput();
@@ -233,14 +282,16 @@ internal sealed class MainForm : Form
     private void RefreshLanguage()
     {
         Language.RefreshTree(this);
-        Text = Language.Text("HE 踏板曲线", "HE Pedal Curves");
+        Text = Language.Text("PedalShaper 踏板调校台", "PedalShaper");
         language.Text = Language.Text("English", "中文");
         devices.AccessibleName = Language.Text("输入设备", "Input device");
         outputId.AccessibleName = Language.Text("vJoy 设备编号", "vJoy device number");
         lower.AccessibleName = Language.Text("起始死区百分比", "Start deadzone percent");
         upper.AccessibleName = Language.Text("末端死区百分比", "End deadzone percent");
+        pointInput.AccessibleName = Language.Text("控制点输入百分比", "Control point input percent");
+        pointOutput.AccessibleName = Language.Text("控制点输出百分比", "Control point output percent");
         simulator.AccessibleName = Language.Text("模拟踩踏百分比", "Simulated pedal input percent");
-        calibrate.Text = Language.Text("校准踏板", "Calibrate pedals");
+        calibrate.Text = Language.Text("校准踏板", "Calibrate");
         if (!updating) update.Text = Language.Text("检查更新", "Check updates");
         foreach (var tile in tiles) tile.RefreshLanguage();
         chart.RefreshLanguage();
@@ -256,6 +307,7 @@ internal sealed class MainForm : Form
         upper.Value = CurrentCurve.UpperDeadzone;
         configuring = false;
         chart.RefreshCurve(CurrentCurve);
+        RefreshPointControls();
         RefreshReadings();
     }
 
@@ -263,9 +315,24 @@ internal sealed class MainForm : Form
     {
         settings = settings.Replace(selectedPedal, settings.Get(selectedPedal) with { Curve = curve });
         chart.RefreshCurve(curve);
+        RefreshPointControls();
         PublishSettings();
         MarkDirty();
         RefreshReadings();
+    }
+
+    private void RefreshPointControls()
+    {
+        configuring = true;
+        var point = chart.SelectedPoint;
+        pointInput.Value = Math.Clamp((decimal)(chart.SelectedInput * 100), 0, 100);
+        pointOutput.Value = Math.Clamp((decimal)(point.Y * 100), 0, 100);
+        pointInput.Enabled = removePoint.Enabled = chart.CanEditInput;
+        pointOutput.Enabled = chart.CanEditOutput;
+        addPoint.Enabled = chart.Count < PedalCurve.MaxPoints;
+        pointCount.Text = Language.Text($"已使用 {chart.Count} / {PedalCurve.MaxPoints} 个点",
+            $"{chart.Count} / {PedalCurve.MaxPoints} points");
+        configuring = false;
     }
 
     private void DiscoverDevices()
@@ -351,11 +418,11 @@ internal sealed class MainForm : Form
             Language.Text("启动游戏输出", "Start game output");
         outputStatus.Text = sample.OutputError?.Text ?? (sample.OutputActive ? Language.Text($"正在输出到 vJoy {outputId.Value}", $"Sending to vJoy {outputId.Value}") :
             savingError ? Language.Text("读取或保存设置失败", "Could not read or save settings") : Language.Text("输出已停止", "Output stopped"));
-        outputStatus.ForeColor = sample.OutputActive ? Ui.Mint : outputFailed || savingError ? Ui.Amber : Ui.Muted;
+        outputStatus.ForeColor = sample.OutputActive ? Ui.Accent : outputFailed || savingError ? Ui.Amber : Ui.Muted;
         deviceStatus.Text = discoveryError?.Text ?? (connected ? Language.Text("输入设备已连接", "Input device connected") : selectedDevice != Guid.Empty ?
             sample.InputError?.Text ?? Language.Text("正在读取踏板…", "Connecting to pedals…") :
             Language.Text("连接踏板后刷新设备", "Connect the pedals, then refresh the device list"));
-        deviceStatus.ForeColor = connected ? Ui.Mint : Ui.Muted;
+        deviceStatus.ForeColor = connected ? Ui.Accent : Ui.Muted;
     }
 
     private void ToggleOutput()

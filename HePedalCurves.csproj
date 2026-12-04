@@ -9,8 +9,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>HePedalCurves</AssemblyName>
-    <Product>HE 踏板曲线</Product>
-    <Version>0.1.0</Version>
+    <Product>PedalShaper</Product>
+    <Title>PedalShaper</Title>
+    <Version>0.2.0</Version>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Vortice.DirectInput" Version="3.8.3" />
