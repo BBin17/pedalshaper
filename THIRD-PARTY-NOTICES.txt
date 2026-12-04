@@ -8,6 +8,11 @@ vJoy (the installer includes the unmodified Brunner Innovation release v2.2.2.0)
 Copyright (c) 2017 Shaul Eizikovich
 https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0
 
+HidHide (the installer includes the unmodified Nefarius release v1.5.230.0)
+Copyright (c) 2020 Eric Korff de Gidts
+Copyright (c) 2021-2023 Benjamin Höglinger-Stelzer
+https://github.com/nefarius/HidHide/releases/tag/v1.5.230.0
+
 The components above are available under the MIT License.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy

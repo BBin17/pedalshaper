@@ -24,7 +24,7 @@ internal sealed class MainForm : Form
     private readonly Button update = Ui.Button("检查更新", 118);
     private readonly Button support = Ui.Button("赞助", 83).Caption("赞助", "Sponsor");
     private readonly Button about = Ui.Button("关于", 78).Caption("关于", "About");
-    private readonly Button language = Ui.Button("English", 80);
+    private readonly Button settingsButton = Ui.Button("设置", 92).Caption("设置", "Settings");
     private readonly NumericUpDown lower = Ui.Number(0, 30, "起始死区百分比");
     private readonly NumericUpDown upper = Ui.Number(0, 30, "末端死区百分比");
     private readonly CurveControl chart = new();
@@ -62,6 +62,9 @@ internal sealed class MainForm : Form
     private bool updating;
     private bool manualUpdateRequested;
     private bool updateAvailable;
+    private bool startOutputWhenReady;
+    private bool wasConnected;
+    private long nextDeviceDiscovery;
     private Bilingual? discoveryError;
     private readonly CancellationTokenSource updateLifetime = new();
 
@@ -70,6 +73,8 @@ internal sealed class MainForm : Form
         SuspendLayout();
         this.previewOnly = previewOnly;
         Text = "PedalShaper";
+        if (Environment.ProcessPath is { } executable)
+            Icon = System.Drawing.Icon.ExtractAssociatedIcon(executable);
         Font = Ui.Body();
         ForeColor = Ui.Text;
         BackColor = Ui.Background;
@@ -110,6 +115,12 @@ internal sealed class MainForm : Form
         Size = new Size(Math.Min(Width, workArea.Width), Math.Min(Height, workArea.Height));
         ReflowLayout();
         if (previewOnly) return;
+        try { WindowsStartup.SetEnabled(preferences.StartWithWindows); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            saveStatus.Text = Language.Text("无法应用开机自启动设置", "Could not apply Windows startup settings");
+            saveStatus.ForeColor = Ui.Amber;
+        }
         engine = new InputEngine(Handle);
         DiscoverDevices();
         refreshTimer.Start();
@@ -133,7 +144,7 @@ internal sealed class MainForm : Form
 
         header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 400));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 410));
         header.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var brand = Ui.Label("PedalShaper", size: 27, bold: true);
@@ -143,10 +154,10 @@ internal sealed class MainForm : Form
         headerActions = Ui.Flow();
         headerActions.Padding = new Padding(0, 5, 0, 0);
         headerActions.FlowDirection = FlowDirection.RightToLeft;
-        headerActions.Controls.AddRange([about, language, support, update]);
+        headerActions.Controls.AddRange([about, settingsButton, support, update]);
         update.TabIndex = 0;
         support.TabIndex = 1;
-        language.TabIndex = 2;
+        settingsButton.TabIndex = 2;
         about.TabIndex = 3;
         header.Controls.Add(headerActions, 1, 0);
         page.Controls.Add(header, 0, 0);
@@ -274,7 +285,7 @@ internal sealed class MainForm : Form
             bool compact = ClientSize.Width < Ui.Pixels(this, 820);
             page.RowStyles[0].Height = Ui.Pixels(this, compact ? 99 : 62);
             page.RowStyles[1].Height = Ui.Pixels(this, compact ? 88 : 63);
-            header.ColumnStyles[1].Width = Ui.Pixels(this, compact ? 0 : 400);
+            header.ColumnStyles[1].Width = Ui.Pixels(this, compact ? 0 : 410);
             devices.Width = Ui.Pixels(this, compact ? 190 : 265);
             controller.SetFlowBreak(calibrate, compact);
             if (compactLayout != compact)
@@ -352,19 +363,20 @@ internal sealed class MainForm : Form
         update.Click += async (_, _) => await CheckForUpdate(manual: true);
         support.Click += (_, _) => ShowSponsor();
         about.Click += (_, _) => ShowAbout();
+        settingsButton.Click += (_, _) => ShowSettings();
         save.Enabled = !previewOnly;
         save.Click += (_, _) =>
         {
             showSaved = FlushPreferences(force: true);
             RefreshSaveStatus();
         };
-        language.Click += (_, _) =>
+        refreshTimer.Tick += (_, _) =>
         {
-            Language.Selection = Language.Chinese ? AppLanguage.English : AppLanguage.Chinese;
-            RefreshLanguage();
-            MarkDirty();
+            if (selectedDevice == Guid.Empty && Environment.TickCount64 >= nextDeviceDiscovery)
+                DiscoverDevices();
+            else
+                RefreshReadings();
         };
-        refreshTimer.Tick += (_, _) => RefreshReadings();
         saveTimer.Tick += (_, _) => FlushPreferences();
     }
 
@@ -372,7 +384,6 @@ internal sealed class MainForm : Form
     {
         Language.RefreshTree(this);
         Text = Language.Text("PedalShaper 踏板调校台", "PedalShaper");
-        language.Text = Language.Text("English", "中文");
         devices.AccessibleName = Language.Text("输入设备", "Input device");
         lower.AccessibleName = Language.Text("起始死区百分比", "Start deadzone percent");
         upper.AccessibleName = Language.Text("末端死区百分比", "End deadzone percent");
@@ -426,6 +437,7 @@ internal sealed class MainForm : Form
     private void DiscoverDevices()
     {
         if (previewOnly) return;
+        nextDeviceDiscovery = Environment.TickCount64 + 2000;
         InputDevice[] found;
         try
         {
@@ -442,7 +454,8 @@ internal sealed class MainForm : Form
         }
         var desired = selectedDevice != Guid.Empty ? selectedDevice : preferences.SelectedDevice;
         var preferred = found.FirstOrDefault(device => device.Id == desired)
-            ?? found.FirstOrDefault(device => device.Name.Contains("Heusinkveld", StringComparison.OrdinalIgnoreCase))
+            ?? found.FirstOrDefault(device => device.Name.Contains("Heusinkveld", StringComparison.OrdinalIgnoreCase) ||
+                device.Name.Contains("HE SIM PEDALS", StringComparison.OrdinalIgnoreCase))
             ?? (found.Length == 1 ? found[0] : null);
         configuring = true;
         devices.BeginUpdate();
@@ -463,9 +476,11 @@ internal sealed class MainForm : Form
         if (selectedDevice == id) return;
         preferences.Devices[selectedDevice] = settings;
         armToken = 0;
+        wasConnected = false;
         selectedDevice = id;
         settings = preferences.Devices.GetValueOrDefault(id)
             ?? preferences.Devices.GetValueOrDefault(Guid.Empty) ?? DeviceSettings.Default;
+        startOutputWhenReady = settings.Ready;
         PublishSettings();
         MarkDirty();
         SelectPedal(selectedPedal);
@@ -477,6 +492,15 @@ internal sealed class MainForm : Form
     {
         var sample = CurrentSample;
         bool connected = sample.Connected && selectedDevice != Guid.Empty && sample.Device == selectedDevice;
+        if (wasConnected && !connected && armToken != 0 && settings.Ready)
+            startOutputWhenReady = true;
+        wasConnected = connected;
+        if (startOutputWhenReady && connected && settings.Ready)
+        {
+            startOutputWhenReady = false;
+            armToken = ++nextToken;
+            PublishSettings();
+        }
         var map = settings.Get(selectedPedal).Map;
         var measured = map is not null && connected;
         var reading = measured ? sample.Get(selectedPedal) : (PedalReading?)null;
@@ -507,12 +531,13 @@ internal sealed class MainForm : Form
         arm.Text = armToken != 0 && !outputFailed ? Language.Text("停止游戏输出", "Stop game output") :
             Language.Text("启动游戏输出", "Start game output");
         outputStatus.Text = sample.OutputError?.Text ?? (sample.OutputActive
-            ? Language.Text("在游戏中绑定 vJoy Device", "Bind vJoy Device in the game")
+            ? Language.Text("HE 输入已隔离。启动游戏并绑定 vJoy Device。",
+                "HE input isolated. Open the game and bind vJoy Device.")
             : Language.Text("游戏输出已停止", "Game output stopped"));
         outputStatus.ForeColor = sample.OutputActive ? Ui.Accent : outputFailed ? Ui.Amber : Ui.Muted;
         deviceStatus.Text = discoveryError?.Text ?? (connected ? Language.Text("输入设备已连接", "Input device connected") : selectedDevice != Guid.Empty ?
             sample.InputError?.Text ?? Language.Text("正在读取踏板…", "Connecting to pedals…") :
-            Language.Text("连接踏板后刷新设备", "Connect the pedals, then refresh the device list"));
+            Language.Text("等待踏板连接", "Waiting for pedals"));
         deviceStatus.ForeColor = connected ? Ui.Accent : Ui.Muted;
     }
 
@@ -525,6 +550,7 @@ internal sealed class MainForm : Form
         }
         else if (sample.Connected && sample.Device == selectedDevice && settings.Ready)
         {
+            startOutputWhenReady = false;
             armToken = ++nextToken;
             PublishSettings();
         }
@@ -533,6 +559,7 @@ internal sealed class MainForm : Form
 
     private void StopOutput()
     {
+        startOutputWhenReady = false;
         armToken = 0;
         PublishSettings();
     }
@@ -545,6 +572,7 @@ internal sealed class MainForm : Form
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
         foreach (var pedal in Enum.GetValues<Pedal>())
             settings = settings.Replace(pedal, settings.Get(pedal) with { Map = dialog.GetMap(pedal) });
+        startOutputWhenReady = settings.Ready;
         PublishSettings();
         MarkDirty();
         RefreshReadings();
@@ -623,6 +651,58 @@ internal sealed class MainForm : Form
                 RefreshUpdateButton();
             }
         }
+    }
+
+    private void ShowSettings()
+    {
+        using var dialog = CreateInfoDialog(Language.Text("设置", "Settings"), 3, out var content);
+        var names = new[]
+        {
+            Language.Text("跟随系统", "System default"), "简体中文", "English"
+        };
+        var language = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList, Width = 190,
+            AccessibleName = Language.Text("界面语言", "Interface language")
+        };
+        language.Items.AddRange(names);
+        language.SelectedIndex = (int)Language.Selection;
+        var languageTitle = Ui.Label(Language.Text("界面语言", "Interface language"));
+        languageTitle.Margin = new Padding(0, 7, 12, 0);
+        content.Controls.Add(InfoRow(languageTitle, language), 0, 0);
+
+        var startup = new CheckBox
+        {
+            AutoSize = true, Checked = preferences.StartWithWindows,
+            Text = Language.Text("登录 Windows 时启动 PedalShaper", "Start PedalShaper when I sign in to Windows"),
+            Margin = new Padding(0, 12, 0, 17)
+        };
+        content.Controls.Add(startup, 0, 1);
+        var apply = InfoButton(Language.Text("保存", "Save"), 85);
+        var cancel = InfoButton(Language.Text("取消", "Cancel"), 85);
+        apply.DialogResult = DialogResult.OK;
+        cancel.DialogResult = DialogResult.Cancel;
+        content.Controls.Add(InfoRow(apply, cancel), 0, 2);
+        dialog.AcceptButton = apply;
+        dialog.CancelButton = cancel;
+        dialog.ResumeLayout(true);
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+
+        if (!previewOnly)
+        {
+            try { WindowsStartup.SetEnabled(startup.Checked); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+            {
+                MessageBox.Show(this, Language.Text("无法写入 Windows 自启动设置。", "Could not change Windows startup settings."),
+                    dialog.Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+        }
+        preferences = preferences with { StartWithWindows = startup.Checked };
+        Language.Selection = (AppLanguage)language.SelectedIndex;
+        RefreshLanguage();
+        MarkDirty();
+        FlushPreferences();
     }
 
     private void ShowAbout()

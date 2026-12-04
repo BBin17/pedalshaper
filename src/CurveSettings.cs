@@ -238,7 +238,7 @@ internal sealed record DeviceSettings(PedalSetting Throttle, PedalSetting Brake,
 internal readonly record struct PedalReading(double Input, double Output);
 
 internal sealed record Preferences(Guid SelectedDevice, uint OutputId, Dictionary<Guid, DeviceSettings> Devices,
-    AppLanguage Language = AppLanguage.System)
+    AppLanguage Language = AppLanguage.System, bool StartWithWindows = true)
 {
     public static Preferences Empty => new(Guid.Empty, 0, []);
 

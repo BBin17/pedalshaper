@@ -67,19 +67,43 @@ internal sealed class InputEngine : IDisposable
         IDirectInputDevice8? physical = null;
         bool deviceNotification = false;
         VJoyOutput? output = null;
+        PedalIsolation? isolation = null;
         var state = new JoystickState();
         var currentDevice = Guid.Empty;
         var retryAt = 0L;
+        var isolationRetryAt = 0L;
         var lostToken = 0L;
         var outputToken = 0L;
         Bilingual? inputError = null;
         Bilingual? outputError = null;
+        Bilingual? recoveryError = null;
 
         void ReleaseOutput()
         {
-            output?.Dispose();
-            output = null;
-            outputToken = 0;
+            try { output?.Dispose(); }
+            finally
+            {
+                output = null;
+                outputToken = 0;
+            }
+        }
+
+        void RestorePhysicalOutput()
+        {
+            if (isolation is null || Stopwatch.GetTimestamp() < isolationRetryAt) return;
+            try
+            {
+                isolation.Dispose();
+                isolation = null;
+                recoveryError = null;
+            }
+            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException
+                or InvalidOperationException or UnauthorizedAccessException)
+            {
+                isolationRetryAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+                recoveryError = new("正在重试恢复 HE 输入。如打开了 HidHide 配置窗口，请关闭。",
+                    "Retrying HE input restoration. Close the HidHide Configuration Client if it is open.");
+            }
         }
 
         void ReleasePhysical()
@@ -111,12 +135,14 @@ internal sealed class InputEngine : IDisposable
 
                 if (active.ArmToken != outputToken)
                     ReleaseOutput();
+                if (output is null)
+                    RestorePhysicalOutput();
                 if (active.ArmToken == 0 || active.ArmToken != lostToken)
                     outputError = null;
 
                 if (currentDevice == Guid.Empty)
                 {
-                    Volatile.Write(ref sample, EngineSample.Empty);
+                    Volatile.Write(ref sample, EngineSample.Empty with { OutputError = recoveryError });
                     wait.WaitForConfiguration(35);
                     continue;
                 }
@@ -148,13 +174,14 @@ internal sealed class InputEngine : IDisposable
                         outputError = new("踏板连接中断。重新连接后可启动输出。",
                             "Pedals disconnected. Restart output after reconnecting.");
                         ReleaseOutput();
+                        RestorePhysicalOutput();
                     }
                 }
 
                 if (physical is null)
                 {
                     Volatile.Write(ref sample, new(currentDevice, false, default, default, default, default,
-                        false, inputError, outputError));
+                        false, inputError, recoveryError ?? outputError));
                     wait.WaitForConfiguration(25);
                     continue;
                 }
@@ -165,28 +192,42 @@ internal sealed class InputEngine : IDisposable
                 var brake = active.Settings.Brake.Read(axes);
                 var clutch = active.Settings.Clutch.Read(axes);
 
-                if (active.ArmToken != 0 && active.ArmToken != lostToken && active.Settings.Ready)
+                if (recoveryError is null && active.ArmToken != 0 && active.ArmToken != lostToken && active.Settings.Ready)
                 {
                     try
                     {
-                        output ??= VJoyOutput.Open(active.OutputId);
+                        if (output is null)
+                        {
+                            output = VJoyOutput.Open(active.OutputId);
+                            isolation = PedalIsolation.Start(physical.Properties.InterfacePath);
+                        }
                         outputToken = active.ArmToken;
                         if (!output.Write(throttle.Output, brake.Output, clutch.Output))
                             throw new VJoyException("vJoy 写入失败，已停止输出。", "vJoy write failed. Output stopped.");
                     }
                     catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException or
-                        EntryPointNotFoundException or BadImageFormatException)
+                        EntryPointNotFoundException or BadImageFormatException or IOException or
+                        System.ComponentModel.Win32Exception or System.Text.Json.JsonException or
+                        SharpGenException or UnauthorizedAccessException)
                     {
                         lostToken = active.ArmToken;
-                        outputError = ex is VJoyException known ? known.Description :
-                            new("请重新运行安装包并勾选「游戏输出」。校准和预览仍可用。",
-                                "Run Setup and select Game output. Calibration and preview still work.");
+                        outputError = ex switch
+                        {
+                            VJoyException known => known.Description,
+                            PedalIsolationException blocked => blocked.Description,
+                            DllNotFoundException or EntryPointNotFoundException or BadImageFormatException =>
+                                new("请重新运行安装包并勾选「游戏输出」。校准和预览仍可用。",
+                                    "Run Setup and select Game output. Calibration and preview still work."),
+                            _ => new("无法隔离原装 HE 输入，游戏输出已停止。",
+                                "Could not isolate the original HE input. Game output stopped.")
+                        };
                         ReleaseOutput();
+                        RestorePhysicalOutput();
                     }
                 }
 
                 Volatile.Write(ref sample, new(currentDevice, true, axes, throttle, brake, clutch,
-                    output is not null, inputError, outputError, output?.DeviceId ?? 0));
+                    output is not null, inputError, recoveryError ?? outputError, output?.DeviceId ?? 0));
                 wait.WaitForInput(output is not null, deviceNotification);
             }
         }
@@ -199,6 +240,8 @@ internal sealed class InputEngine : IDisposable
         finally
         {
             ReleaseOutput();
+            isolationRetryAt = 0;
+            RestorePhysicalOutput();
             ReleasePhysical();
             directInput?.Dispose();
         }
