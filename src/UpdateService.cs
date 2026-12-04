@@ -1,12 +1,10 @@
-using System.Net;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
 namespace HePedalCurves;
 
-internal sealed record ReleaseVersion(Version Version, long Size)
+internal sealed record ReleaseVersion(Version Version, long? Size, bool FromMirror = false)
 {
     public string Tag => $"v{Version}";
     public string Installer => $"HePedalCurves-Setup-{Tag}.exe";
@@ -16,8 +14,11 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
 {
     public const string Repository = "BBin17/pedalshaper";
     public const string SponsorUrl = "https://github.com/" + Repository + "#sponsor";
-    private const string Api = "https://api.github.com/repos/" + Repository + "/releases/latest";
-    private const string Downloads = "https://github.com/" + Repository + "/releases/download";
+    public const string ReleasesUrl = "https://github.com/" + Repository + "/releases";
+    private const string MirrorRepository = "bbin17/pedalshaper-updates";
+    public const string MirrorReleasesUrl = "https://gitee.com/" + MirrorRepository + "/releases";
+    private const string Api = "https://api.github.com/repos/" + Repository + "/releases";
+    private const string MirrorApi = "https://gitee.com/api/v5/repos/" + MirrorRepository + "/releases";
     private const string Manifest = "SHA256SUMS.txt";
     private const string Signature = "SHA256SUMS.sig";
     private const long MaxInstallerSize = 128 * 1024 * 1024;
@@ -39,13 +40,28 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
 
     public async Task<ReleaseVersion?> CheckAsync(CancellationToken lifetime)
     {
+        try
+        {
+            return await ReadReleaseAsync(Api + "/latest", false, lifetime);
+        }
+        catch (Exception ex) when (!lifetime.IsCancellationRequested &&
+            (IsSourceUnavailable(ex) || ex is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException))
+        {
+            return await ReadReleaseAsync(MirrorApi + "/latest", true, lifetime);
+        }
+    }
+
+    private async Task<ReleaseVersion?> ReadReleaseAsync(string url, bool fromMirror, CancellationToken lifetime)
+    {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         limit.CancelAfter(TimeSpan.FromSeconds(20));
-        using var response = await OpenAsync(Api, limit.Token);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        using var response = await OpenAsync(url, limit.Token);
         using var json = JsonDocument.Parse(await ReadSmallAsync(response, 1024 * 1024, limit.Token));
         var root = json.RootElement;
-        if (root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean()) return null;
+        var isDraft = fromMirror
+            ? root.TryGetProperty("draft", out var draft) && draft.GetBoolean()
+            : root.GetProperty("draft").GetBoolean();
+        if (isDraft || root.GetProperty("prerelease").GetBoolean()) return null;
 
         var tag = root.GetProperty("tag_name").GetString();
         if (tag is null || !tag.StartsWith('v') || !Version.TryParse(tag.AsSpan(1), out var version) ||
@@ -53,24 +69,49 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
             throw new InvalidDataException("Invalid release tag.");
         if (version <= CurrentVersion) return null;
 
-        var expected = new ReleaseVersion(version, 0);
+        var expected = new ReleaseVersion(version, null, fromMirror);
         var assets = root.GetProperty("assets").EnumerateArray()
             .ToLookup(asset => asset.GetProperty("name").GetString(), StringComparer.Ordinal);
         if (assets[expected.Installer].Count() != 1 || assets[Manifest].Count() != 1 || assets[Signature].Count() != 1)
             throw new InvalidDataException("Release files missing or duplicated.");
-        var size = assets[expected.Installer].Single().GetProperty("size").GetInt64();
+        var installer = assets[expected.Installer].Single();
+        // Gitee's release metadata omits sizes. Still enforce the download cap and signed hash.
+        if (fromMirror && !installer.TryGetProperty("size", out _)) return expected;
+        var size = installer.GetProperty("size").GetInt64();
         if (size is <= 0 or > MaxInstallerSize) throw new InvalidDataException("Invalid installer size.");
         return expected with { Size = size };
     }
 
     public async Task<string> DownloadAsync(ReleaseVersion release, IProgress<int> progress, CancellationToken lifetime)
     {
-        if (release.Version <= CurrentVersion || release.Size is <= 0 or > MaxInstallerSize)
+        if (release.Version <= CurrentVersion || release.Size is <= 0 or > MaxInstallerSize ||
+            (release.Size is null && !release.FromMirror))
             throw new InvalidDataException("Invalid update.");
+
+        if (release.FromMirror) return await DownloadFromAsync(release, progress, lifetime);
+        try
+        {
+            return await DownloadFromAsync(release, progress, lifetime);
+        }
+        catch (Exception ex) when (!lifetime.IsCancellationRequested && IsSourceUnavailable(ex))
+        {
+            var mirror = await ReadReleaseAsync(MirrorApi + "/tags/" + release.Tag, true, lifetime);
+            if (mirror is null || mirror.Version != release.Version ||
+                (mirror.Size is long mirrorSize && mirrorSize != release.Size))
+                throw new InvalidDataException("The mirror does not have the selected release.");
+
+            progress.Report(0);
+            return await DownloadFromAsync(mirror with { Size = release.Size }, progress, lifetime);
+        }
+    }
+
+    private async Task<string> DownloadFromAsync(ReleaseVersion release, IProgress<int> progress, CancellationToken lifetime)
+    {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         timeout.CancelAfter(TimeSpan.FromMinutes(10));
         var token = timeout.Token;
-        var baseUrl = $"{Downloads}/{release.Tag}";
+        var releases = release.FromMirror ? MirrorReleasesUrl : ReleasesUrl;
+        var baseUrl = $"{releases}/download/{release.Tag}";
         using var manifestResponse = await OpenAsync($"{baseUrl}/{Manifest}", token);
         var manifest = await ReadSmallAsync(manifestResponse, 4096, token);
         using var signatureResponse = await OpenAsync($"{baseUrl}/{Signature}", token);
@@ -93,6 +134,10 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
         {
             using var response = await OpenAsync($"{baseUrl}/{release.Installer}", token);
             response.EnsureSuccessStatusCode();
+            var advertisedSize = response.Content.Headers.ContentLength;
+            if (advertisedSize > MaxInstallerSize)
+                throw new InvalidDataException("The installer exceeds its download limit.");
+            var progressSize = release.Size ?? advertisedSize;
             await using var source = await response.Content.ReadAsStreamAsync(token);
             using var downloadHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
             var buffer = new byte[65536];
@@ -104,21 +149,27 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
                 while ((received = await source.ReadAsync(buffer.AsMemory(), token)) != 0)
                 {
                     total += received;
-                    if (total > release.Size) throw new InvalidDataException("The installer is larger than expected.");
+                    if (total > (release.Size ?? MaxInstallerSize))
+                        throw new InvalidDataException("The installer is larger than expected.");
                     downloadHash.AppendData(buffer, 0, received);
                     await target.WriteAsync(buffer.AsMemory(0, received), token);
-                    var percent = (int)(100 * total / release.Size);
-                    if (percent != lastPercent)
+                    if (progressSize is > 0)
                     {
-                        progress.Report(percent);
-                        lastPercent = percent;
+                        var percent = (int)Math.Min(99, 100 * total / progressSize.Value);
+                        if (percent != lastPercent)
+                        {
+                            progress.Report(percent);
+                            lastPercent = percent;
+                        }
                     }
                 }
             }
             token.ThrowIfCancellationRequested();
-            if (total != release.Size || !CryptographicOperations.FixedTimeEquals(downloadHash.GetHashAndReset(), hash))
+            if (total == 0 || (release.Size is long size && total != size) ||
+                !CryptographicOperations.FixedTimeEquals(downloadHash.GetHashAndReset(), hash))
                 throw new CryptographicException("The downloaded installer failed verification.");
             File.Move(partial, installer);
+            progress.Report(100);
             return installer;
         }
         catch
@@ -129,6 +180,9 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
             throw;
         }
     }
+
+    private static bool IsSourceUnavailable(Exception error) =>
+        error is HttpRequestException or HttpIOException or OperationCanceledException;
 
     private async Task<HttpResponseMessage> OpenAsync(string url, CancellationToken token)
     {

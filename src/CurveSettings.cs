@@ -147,21 +147,21 @@ internal sealed record PedalCurve(CurvePoint[] Points, decimal LowerDeadzone = 0
 
 internal sealed record AxisMap(int Axis, int Released, int Pressed)
 {
-    public bool IsValid => Axis is >= 0 and < 8 && Math.Abs((long)Pressed - Released) >= 64;
+    public const int MinimumTravel = 64;
+
+    public bool IsValid => Axis is >= 0 and < AxisValues.Count && Math.Abs((long)Pressed - Released) >= MinimumTravel;
 
     public double Read(AxisValues axes) =>
         Math.Clamp((axes[Axis] - (double)Released) / (Pressed - (double)Released), 0, 1);
 
-    public static AxisMap? Detect(AxisValues released, AxisValues pressed, IEnumerable<AxisMap?> used)
+    public static AxisMap? Detect(AxisValues released, AxisValues pressed)
     {
-        var usedAxes = used.OfType<AxisMap>().Select(map => map.Axis).ToHashSet();
-        var ranked = Enumerable.Range(0, 8)
-            .Where(axis => !usedAxes.Contains(axis))
+        var ranked = Enumerable.Range(0, AxisValues.Count)
             .Select(axis => new AxisMap(axis, released[axis], pressed[axis]))
             .OrderByDescending(map => Math.Abs((long)map.Pressed - map.Released))
             .ToArray();
 
-        if (ranked.Length == 0 || !ranked[0].IsValid) return null;
+        if (!ranked[0].IsValid) return null;
         var strongest = ranked[0];
         if (ranked.Length > 1 && Math.Abs((long)ranked[1].Pressed - ranked[1].Released) >=
             Math.Abs((long)strongest.Pressed - strongest.Released) * .5)
@@ -172,6 +172,11 @@ internal sealed record AxisMap(int Axis, int Released, int Pressed)
 
 internal readonly record struct AxisValues(int X, int Y, int Z, int Rx, int Ry, int Rz, int Slider1, int Slider2)
 {
+    public const int Count = 8;
+
+    public AxisValues(ReadOnlySpan<int> values)
+        : this(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7]) { }
+
     public int this[int axis] => axis switch
     {
         0 => X, 1 => Y, 2 => Z, 3 => Rx, 4 => Ry, 5 => Rz, 6 => Slider1, 7 => Slider2,

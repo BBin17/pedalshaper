@@ -21,6 +21,7 @@ internal sealed class MainForm : Form
     private readonly Button arm = Ui.Button("启动游戏输出", 145, primary: true);
     private readonly Button update = Ui.Button("检查更新", 118);
     private readonly Button support = Ui.Button("赞助", 83).Caption("赞助", "Sponsor");
+    private readonly Button about = Ui.Button("关于", 78).Caption("关于", "About");
     private readonly Button language = Ui.Button("English", 80);
     private readonly NumericUpDown outputId = Ui.Number(1, 16, "vJoy 设备编号");
     private readonly NumericUpDown lower = Ui.Number(0, 30, "起始死区百分比");
@@ -37,6 +38,8 @@ internal sealed class MainForm : Form
     private TableLayoutPanel workspace = null!;
     private TableLayoutPanel editor = null!;
     private TableLayoutPanel inspector = null!;
+    private TableLayoutPanel header = null!;
+    private FlowLayoutPanel headerActions = null!;
     private FlowLayoutPanel controller = null!;
     private bool reflowing;
     private bool? compactLayout;
@@ -124,18 +127,20 @@ internal sealed class MainForm : Form
         page.RowStyles.Add(new RowStyle(SizeType.Absolute, 76));
         page.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0) };
+        header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0) };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 312));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 400));
+        header.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var brand = Ui.Label("PedalShaper", size: 27, bold: true);
         brand.Font = new Font("Segoe UI", 27, FontStyle.Bold);
         brand.ForeColor = Ui.Accent;
         header.Controls.Add(brand, 0, 0);
-        var actions = Ui.Flow();
-        actions.Padding = new Padding(0, 5, 0, 0);
-        actions.FlowDirection = FlowDirection.RightToLeft;
-        actions.Controls.AddRange([language, support, update]);
-        header.Controls.Add(actions, 1, 0);
+        headerActions = Ui.Flow();
+        headerActions.Padding = new Padding(0, 5, 0, 0);
+        headerActions.FlowDirection = FlowDirection.RightToLeft;
+        headerActions.Controls.AddRange([language, support, about, update]);
+        header.Controls.Add(headerActions, 1, 0);
         page.Controls.Add(header, 0, 0);
 
         controller = Ui.Flow();
@@ -252,11 +257,18 @@ internal sealed class MainForm : Form
         try
         {
             bool compact = ClientSize.Width < Ui.Pixels(this, 820);
+            page.RowStyles[0].Height = Ui.Pixels(this, compact ? 99 : 62);
             page.RowStyles[1].Height = Ui.Pixels(this, compact ? 88 : 63);
+            header.ColumnStyles[1].Width = Ui.Pixels(this, compact ? 0 : 400);
             devices.Width = Ui.Pixels(this, compact ? 190 : 265);
             controller.SetFlowBreak(calibrate, compact);
             if (compactLayout != compact)
             {
+                header.SuspendLayout();
+                header.SetColumnSpan(headerActions, 1);
+                header.SetCellPosition(headerActions, new TableLayoutPanelCellPosition(compact ? 0 : 1, compact ? 1 : 0));
+                header.SetColumnSpan(headerActions, compact ? 2 : 1);
+                header.ResumeLayout(true);
                 workspace.SuspendLayout();
                 workspace.Controls.Clear();
                 workspace.ColumnStyles.Clear();
@@ -324,7 +336,8 @@ internal sealed class MainForm : Form
         arm.Click += (_, _) => ToggleOutput();
         calibrate.Click += (_, _) => Calibrate();
         update.Click += async (_, _) => await CheckForUpdate();
-        support.Click += (_, _) => OpenSponsorPage();
+        support.Click += (_, _) => OpenWebPage(this, UpdateService.SponsorUrl, Language.Text("赞助", "Sponsor"));
+        about.Click += (_, _) => ShowAbout();
         language.Click += (_, _) =>
         {
             Language.Selection = Language.Chinese ? AppLanguage.English : AppLanguage.Chinese;
@@ -573,15 +586,48 @@ internal sealed class MainForm : Form
         }
     }
 
-    private void OpenSponsorPage()
+    private void ShowAbout()
+    {
+        using var dialog = new Form
+        {
+            Text = Language.Text("关于 PedalShaper", "About PedalShaper"),
+            AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi,
+            ClientSize = new Size(442, 167), FormBorderStyle = FormBorderStyle.FixedDialog,
+            StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false,
+            ShowInTaskbar = false, BackColor = Ui.Background, ForeColor = Ui.Text, Font = Ui.Body()
+        };
+        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 3 };
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 41));
+        content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        content.Controls.Add(Ui.Label("PedalShaper", Ui.Accent, 20, true), 0, 0);
+        content.Controls.Add(Ui.Label(Language.Text($"版本 {UpdateService.CurrentVersion} · Windows x64",
+            $"Version {UpdateService.CurrentVersion} · Windows x64"), Ui.Muted), 0, 1);
+
+        var github = Ui.Button(Language.Text("GitHub 下载", "GitHub releases"), 122);
+        var gitee = Ui.Button(Language.Text("Gitee 下载", "Gitee releases"), 122);
+        var close = Ui.Button(Language.Text("关闭", "Close"), 85);
+        github.Click += (_, _) => OpenWebPage(dialog, UpdateService.ReleasesUrl, github.Text);
+        gitee.Click += (_, _) => OpenWebPage(dialog, UpdateService.MirrorReleasesUrl, gitee.Text);
+        close.DialogResult = DialogResult.OK;
+        var links = Ui.Flow();
+        links.Controls.AddRange([github, gitee, close]);
+        content.Controls.Add(links, 0, 2);
+        dialog.Controls.Add(content);
+        dialog.AcceptButton = dialog.CancelButton = close;
+        dialog.ActiveControl = close;
+        dialog.ShowDialog(this);
+    }
+
+    private static void OpenWebPage(Form owner, string url, string title)
     {
         try
         {
-            using var browser = Process.Start(new ProcessStartInfo(UpdateService.SponsorUrl) { UseShellExecute = true });
+            using var browser = Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
         }
         catch (Win32Exception)
         {
-            MessageBox.Show(this, UpdateService.SponsorUrl, Language.Text("赞助", "Sponsor"));
+            MessageBox.Show(owner, url, title);
         }
     }
 

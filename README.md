@@ -2,16 +2,16 @@
 
 给老款 Heusinkveld Pro 和使用原装控制盒的 Ultimate 用的 Windows 踏板曲线工具。油门、刹车、离合各有独立的实时读数、平滑曲线、预设和死区。每块踏板支持 6 个节点，包含 0% 起点、4 个中间点和可调输出上限的终点。中英文界面可即时切换。
 
-[下载 Windows x64 安装包](https://github.com/BBin17/pedalshaper/releases/latest) · [English](#english) · [赞助](#sponsor)
+Windows x64 安装包 · [GitHub](https://github.com/BBin17/pedalshaper/releases/latest) · [Gitee](https://gitee.com/bbin17/pedalshaper-updates/releases) · [English](#english) · [赞助](#sponsor)
 
 ## 使用
 
-1. 打开 PedalShaper，在下拉框选控制盒。点「校准踏板」，分别记录松开和踩到目标上限的位置。两踏板套装可以跳过离合。
+1. 打开 PedalShaper，在下拉框选控制盒。点「校准踏板」，按提示为每块踏板踩放两次，再根据实时读数确认松开为 0%、踩到目标力度或行程时为 100%。两踏板套装可以跳过离合。
 2. 选择踏板并拖动控制点。双击曲线区添加点位，右键点位或按 Delete 删除。在右侧可输入精确的输入和输出百分比。校准后，曲线右侧的预览条会实时显示当前踏板的曲线输出。配置按设备自动保存。
 3. 游戏输出需要安装 [签名版 vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)。在 Configure vJoy 中为一个专用虚拟设备打开 X、Y、Z，选同一个设备编号，然后点「启动游戏输出」。
 4. 在游戏中把油门、刹车、离合分别绑定到 vJoy 的 X、Y、Z 轴。游戏内曲线设为线性。如果游戏自动选中实体踏板，可以用 [HidHide](https://github.com/nefarius/HidHide/releases) 只对游戏隐藏实体设备，并允许 PedalShaper 读取它。
 
-驾驶时保持程序运行。原控制盒照常连接，踏板力量与行程由硬件决定。「检查更新」读取 GitHub 正式版，安装程序通过项目公钥签名和 SHA-256 校验后才可启动。
+驾驶时保持程序运行。原控制盒照常连接，踏板力量与行程由硬件决定。「检查更新」优先使用 GitHub，连接失败时使用 Gitee。安装程序通过项目公钥签名和 SHA-256 校验后才可启动。「关于」显示当前版本和下载入口。
 
 当前版本的 Windows 界面可脱离硬件体验。HE 实物与 vJoy 联动依赖各自的 Windows 驱动，参见 Release 的验收说明。
 
@@ -19,9 +19,9 @@
 
 An independent Windows x64 tool for Heusinkveld Pro and classic Ultimate pedals with their original controller. Set a separate response curve and end deadzones for each pedal, and save settings per controller. Switch languages using the button in the top-right corner.
 
-Select and calibrate the pedal controller, then drag the curve points or pick a preset. Double-click the plot to add a point, right-click a point to delete it, and edit exact coordinates on the right. Each pedal supports up to six nodes, including four intermediate points and an adjustable full-input output ceiling. For game output, install [signed vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0), enable X, Y and Z on a dedicated vJoy device, select its number in the app and start game output. Bind throttle, brake and clutch to vJoy X, Y and Z respectively. vJoy forwards the adjusted sensor reading to the game while the program is running.
+Select the pedal controller and open Calibrate. Press and release each pedal twice, then use the live reading to confirm 0% at rest and 100% at your target force or travel. You can skip the clutch on a two-pedal set. Drag the curve points or pick a preset. Double-click the plot to add a point, right-click a point to delete it, and edit exact coordinates on the right. Each pedal supports up to six nodes, including four intermediate points and an adjustable full-input output ceiling. For game output, install [signed vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0), enable X, Y and Z on a dedicated vJoy device, select its number in the app and start game output. Bind throttle, brake and clutch to vJoy X, Y and Z respectively. vJoy forwards the adjusted sensor reading to the game while the program is running.
 
-The app checks GitHub stable releases on request. It verifies the signed installer checksum before opening the installer.
+The app checks GitHub stable releases first and uses Gitee if GitHub is unavailable. It verifies the signed installer checksum before opening the installer. Open About to see the current version and download links.
 
 ## Sponsor
 

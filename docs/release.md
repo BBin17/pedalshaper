@@ -10,6 +10,6 @@
    openssl dgst -sha256 -verify ../../assets/UpdatePublicKey.pem -signature SHA256SUMS.sig SHA256SUMS.txt
    ```
 
-4. Keep the legacy installer filename, application ID and settings location so existing installations can update. Publish the installer and both signature files together under the matching stable tag. Report what was tested on real pedals.
+4. Keep the legacy installer filename, application ID and settings location so existing installations can update. Publish the same installer, checksum manifest and signature under the matching stable tag on GitHub and the [Gitee download mirror](https://gitee.com/bbin17/pedalshaper-updates/releases). Download the three files anonymously from each source and verify the signature and installer checksum. Report what was tested on real pedals.
 
-The app sends only a normal HTTPS request to GitHub when checking for updates. It keeps controller IDs and calibration in the user's local application data. The sponsor button opens the repository in the default browser. The app and installer exclude vJoy, HidHide, DIView, private keys and runtime user settings.
+The app checks GitHub first and uses Gitee over HTTPS when GitHub is unavailable. It keeps controller IDs and calibration in the user's local application data. The sponsor button opens the repository in the default browser. The app and installer exclude vJoy, HidHide, DIView, private keys and runtime user settings.

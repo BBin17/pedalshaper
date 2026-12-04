@@ -1,4 +1,4 @@
-﻿#define AppVersion "0.2.2"
+﻿#define AppVersion "0.2.3"
 #define AppName "PedalShaper"
 [Setup]
 AppId={{136C8CA4-88C6-4724-A74D-90E58DC5475C}
