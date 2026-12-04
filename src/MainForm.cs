@@ -17,8 +17,10 @@ internal sealed class MainForm : Form
     private readonly Label curveTitle = Ui.Label("刹车输出曲线", size: 17, bold: true);
     private readonly Label axisStatus = Ui.Label("", Ui.Muted, 9);
     private readonly Label outputStatus = Ui.Label("输出已停止", Ui.Muted, 9);
+    private readonly Label saveStatus = Ui.Label("", Ui.Muted, 9);
     private readonly Button calibrate = Ui.Button("校准踏板", 103);
     private readonly Button arm = Ui.Button("启动游戏输出", 145, primary: true);
+    private readonly Button save = Ui.Button("保存设置", 108).Caption("保存设置", "Save settings");
     private readonly Button update = Ui.Button("检查更新", 118);
     private readonly Button support = Ui.Button("赞助", 83).Caption("赞助", "Sponsor");
     private readonly Button about = Ui.Button("关于", 78).Caption("关于", "About");
@@ -57,7 +59,10 @@ internal sealed class MainForm : Form
     private bool configuring;
     private bool dirty;
     private bool savingError;
+    private bool showSaved;
     private bool updating;
+    private bool manualUpdateRequested;
+    private bool updateAvailable;
     private Bilingual? discoveryError;
     private readonly CancellationTokenSource updateLifetime = new();
 
@@ -110,13 +115,14 @@ internal sealed class MainForm : Form
         engine = new InputEngine(Handle);
         DiscoverDevices();
         refreshTimer.Start();
+        _ = CheckForUpdate(manual: false);
     }
 
     private TableLayoutPanel BuildLayout()
     {
         var shell = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = new Padding(0) };
         shell.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 56));
+        shell.RowStyles.Add(new RowStyle(SizeType.Absolute, 83));
         page = new TableLayoutPanel
         {
             Dock = DockStyle.Top, Padding = new Padding(18, 18, 18, 8), ColumnCount = 1, RowCount = 4,
@@ -237,17 +243,27 @@ internal sealed class MainForm : Form
         workspace.Controls.Add(inspector, 1, 0);
         page.Controls.Add(workspace, 0, 3);
 
-        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0), Padding = new Padding(18, 10, 18, 0) };
+        var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 2, Margin = new Padding(0), Padding = new Padding(18, 8, 18, 4) };
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 154));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 272));
+        footer.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var outputControls = Ui.Flow();
-        outputControls.WrapContents = true;
         Ui.AddCaption(outputControls, "vJoy 设备", "vJoy device");
         outputControls.Controls.Add(outputId);
-        outputStatus.Margin = new Padding(5, 8, 0, 0);
-        outputControls.Controls.Add(outputStatus);
         footer.Controls.Add(outputControls, 0, 0);
-        footer.Controls.Add(arm, 1, 0);
+        var footerActions = Ui.Flow();
+        footerActions.FlowDirection = FlowDirection.RightToLeft;
+        footerActions.Controls.AddRange([arm, save]);
+        save.TabIndex = 0;
+        arm.TabIndex = 1;
+        footer.Controls.Add(footerActions, 1, 0);
+        outputStatus.AutoSize = saveStatus.AutoSize = false;
+        outputStatus.Dock = saveStatus.Dock = DockStyle.Fill;
+        saveStatus.TextAlign = ContentAlignment.MiddleRight;
+        saveStatus.Margin = new Padding(0, 0, 8, 0);
+        footer.Controls.Add(outputStatus, 0, 1);
+        footer.Controls.Add(saveStatus, 1, 1);
         viewport.Controls.Add(page);
         shell.Controls.Add(viewport, 0, 0);
         shell.Controls.Add(footer, 0, 1);
@@ -339,9 +355,15 @@ internal sealed class MainForm : Form
         outputId.ValueChanged += (_, _) => { StopOutput(); MarkDirty(); };
         arm.Click += (_, _) => ToggleOutput();
         calibrate.Click += (_, _) => Calibrate();
-        update.Click += async (_, _) => await CheckForUpdate();
-        support.Click += (_, _) => OpenWebPage(this, UpdateService.SponsorUrl, Language.Text("赞助", "Sponsor"));
+        update.Click += async (_, _) => await CheckForUpdate(manual: true);
+        support.Click += (_, _) => ShowSponsor();
         about.Click += (_, _) => ShowAbout();
+        save.Enabled = !previewOnly;
+        save.Click += (_, _) =>
+        {
+            showSaved = FlushPreferences(force: true);
+            RefreshSaveStatus();
+        };
         language.Click += (_, _) =>
         {
             Language.Selection = Language.Chinese ? AppLanguage.English : AppLanguage.Chinese;
@@ -364,7 +386,8 @@ internal sealed class MainForm : Form
         pointInput.AccessibleName = Language.Text("控制点输入百分比", "Control point input percent");
         pointOutput.AccessibleName = Language.Text("控制点输出百分比", "Control point output percent");
         calibrate.Text = Language.Text("校准踏板", "Calibrate");
-        if (!updating) update.Text = Language.Text("检查更新", "Check updates");
+        if (!updating) RefreshUpdateButton();
+        RefreshSaveStatus();
         foreach (var tile in tiles) tile.RefreshLanguage();
         chart.RefreshLanguage();
         SelectPedal(selectedPedal);
@@ -486,9 +509,10 @@ internal sealed class MainForm : Form
         var outputFailed = sample.Device == selectedDevice && sample.OutputError is not null;
         arm.Text = armToken != 0 && !outputFailed ? Language.Text("停止游戏输出", "Stop game output") :
             Language.Text("启动游戏输出", "Start game output");
-        outputStatus.Text = sample.OutputError?.Text ?? (sample.OutputActive ? Language.Text($"正在输出到 vJoy {outputId.Value}", $"Sending to vJoy {outputId.Value}") :
-            savingError ? Language.Text("读取或保存设置失败", "Could not read or save settings") : Language.Text("输出已停止", "Output stopped"));
-        outputStatus.ForeColor = sample.OutputActive ? Ui.Accent : outputFailed || savingError ? Ui.Amber : Ui.Muted;
+        outputStatus.Text = sample.OutputError?.Text ?? (sample.OutputActive
+            ? Language.Text($"正在输出到 vJoy {outputId.Value}", $"Sending to vJoy {outputId.Value}")
+            : Language.Text("游戏输出已停止", "Game output stopped"));
+        outputStatus.ForeColor = sample.OutputActive ? Ui.Accent : outputFailed ? Ui.Amber : Ui.Muted;
         deviceStatus.Text = discoveryError?.Text ?? (connected ? Language.Text("输入设备已连接", "Input device connected") : selectedDevice != Guid.Empty ?
             sample.InputError?.Text ?? Language.Text("正在读取踏板…", "Connecting to pedals…") :
             Language.Text("连接踏板后刷新设备", "Connect the pedals, then refresh the device list"));
@@ -529,11 +553,22 @@ internal sealed class MainForm : Form
         RefreshReadings();
     }
 
-    private async Task CheckForUpdate()
+    private void RefreshUpdateButton()
     {
+        update.Text = updateAvailable
+            ? Language.Text("有新版本", "Update available")
+            : Language.Text("检查更新", "Check updates");
+    }
+
+    private async Task CheckForUpdate(bool manual)
+    {
+        if (manual)
+        {
+            manualUpdateRequested = true;
+            update.Enabled = false;
+        }
         if (updating) return;
         updating = true;
-        update.Enabled = false;
         update.Text = Language.Text("正在检查…", "Checking…");
         var token = updateLifetime.Token;
         try
@@ -541,6 +576,8 @@ internal sealed class MainForm : Form
             var service = new UpdateService();
             var release = await service.CheckAsync(token);
             if (IsDisposed || token.IsCancellationRequested) return;
+            updateAvailable = release is not null;
+            if (!manualUpdateRequested) return;
             if (release is null)
             {
                 MessageBox.Show(this, Language.Text($"当前版本 {UpdateService.CurrentVersion} 已是最新正式版。",
@@ -573,7 +610,7 @@ internal sealed class MainForm : Form
             or FormatException or InvalidOperationException or KeyNotFoundException or Win32Exception
             or UnauthorizedAccessException or OperationCanceledException)
         {
-            if (token.IsCancellationRequested || IsDisposed) return;
+            if (token.IsCancellationRequested || IsDisposed || !manualUpdateRequested) return;
             var message = ex is CryptographicException or InvalidDataException or FormatException
                 ? Language.Text("更新包未通过校验。请稍后重试。", "The update could not be verified. Try again later.")
                 : Language.Text("更新未完成。请检查网络或稍后再试。", "Update failed. Check your connection or try again later.");
@@ -582,20 +619,99 @@ internal sealed class MainForm : Form
         finally
         {
             updating = false;
+            manualUpdateRequested = false;
             if (!IsDisposed)
             {
                 update.Enabled = true;
-                update.Text = Language.Text("检查更新", "Check updates");
+                RefreshUpdateButton();
             }
         }
     }
 
     private void ShowAbout()
     {
-        using var dialog = new Form
+        const string developer = "BBin17";
+        const string qqGroup = "1128386065";
+        using var dialog = CreateInfoDialog(Language.Text("关于 PedalShaper", "About PedalShaper"), 5, out var content);
+        var title = Ui.Label("PedalShaper", Ui.Accent, 20, true);
+        title.Margin = new Padding(0, 0, 0, 4);
+        var version = Ui.Label(Language.Text($"版本 {UpdateService.CurrentVersion} · Windows x64",
+            $"Version {UpdateService.CurrentVersion} · Windows x64"), Ui.Muted);
+        version.Margin = new Padding(0, 0, 0, 4);
+        var author = Ui.Label(Language.Text($"开发者 {developer}", $"Developer {developer}"), Ui.Muted);
+        author.Margin = new Padding(0, 0, 0, 8);
+        content.Controls.Add(title, 0, 0);
+        content.Controls.Add(version, 0, 1);
+        content.Controls.Add(author, 0, 2);
+        var group = Ui.Label(Language.Text($"QQ 交流群  {qqGroup}", $"QQ group  {qqGroup}"));
+        group.Margin = new Padding(0, 8, 10, 0);
+        var copy = InfoButton(Language.Text("复制群号", "Copy group ID"), 112);
+        copy.Click += (_, _) =>
         {
-            Text = Language.Text("关于 PedalShaper", "About PedalShaper"),
-            FormBorderStyle = FormBorderStyle.FixedDialog,
+            try
+            {
+                Clipboard.SetText(qqGroup);
+                copy.Text = Language.Text("已复制", "Copied");
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                copy.Text = Language.Text("复制失败", "Copy failed");
+            }
+        };
+        var contact = InfoRow(group, copy);
+        contact.Margin = new Padding(0, 0, 0, 14);
+        content.Controls.Add(contact, 0, 3);
+
+        var github = InfoButton(Language.Text("GitHub 下载", "GitHub releases"), 122);
+        var license = InfoButton(Language.Text("使用许可", "License"), 112);
+        var close = InfoButton(Language.Text("关闭", "Close"), 85);
+        github.Click += (_, _) => OpenWebPage(dialog, UpdateService.ReleasesUrl, github.Text);
+        license.Click += (_, _) => OpenWebPage(dialog, UpdateService.LicenseUrl, license.Text);
+        content.Controls.Add(InfoRow(github, license, close), 0, 4);
+        ShowInfoDialog(dialog, close);
+    }
+
+    private void ShowSponsor()
+    {
+        using var wechat = LoadSponsorCard("wechat-card.png");
+        using var alipay = LoadSponsorCard("alipay-card.png");
+        using var dialog = CreateInfoDialog(Language.Text("赞助", "Sponsor"), 3, out var content);
+        var invitation = Ui.Label(Language.Text("如果 PedalShaper 对你有帮助，欢迎自愿赞助后续开发。",
+            "If PedalShaper helps you, you can support its development."), Ui.Muted);
+        invitation.Margin = new Padding(0, 0, 0, 12);
+        content.Controls.Add(invitation, 0, 0);
+
+        var workingArea = Screen.FromControl(this).WorkingArea;
+        var scale = DeviceDpi / 96d;
+        var width = Math.Min(250, (int)((workingArea.Width / scale - 64) / 2));
+        var height = Math.Min(300, (int)(workingArea.Height / scale) - 150);
+        width = Math.Max(80, Math.Min(width, height * wechat.Width / wechat.Height));
+        var cardSize = new Size(width, width * wechat.Height / wechat.Width);
+        var cards = InfoRow(
+            new PictureBox { Image = wechat, Size = cardSize, SizeMode = PictureBoxSizeMode.Zoom,
+                AccessibleName = Language.Text("微信支付赞助码", "WeChat Pay sponsorship QR code"), Margin = new Padding(0, 0, 10, 0) },
+            new PictureBox { Image = alipay, Size = cardSize, SizeMode = PictureBoxSizeMode.Zoom,
+                AccessibleName = Language.Text("支付宝赞助码", "Alipay sponsorship QR code"), Margin = new Padding(0) });
+        cards.Margin = new Padding(0, 0, 0, 12);
+        content.Controls.Add(cards, 0, 1);
+        var close = InfoButton(Language.Text("关闭", "Close"), 85);
+        content.Controls.Add(InfoRow(close), 0, 2);
+        ShowInfoDialog(dialog, close);
+    }
+
+    private static Image LoadSponsorCard(string fileName)
+    {
+        using var resource = typeof(MainForm).Assembly.GetManifestResourceStream($"HePedalCurves.Donate.{fileName}")
+            ?? throw new InvalidOperationException("Sponsor card resource missing.");
+        using var source = Image.FromStream(resource);
+        return new Bitmap(source);
+    }
+
+    private static Form CreateInfoDialog(string title, int rows, out TableLayoutPanel content)
+    {
+        var dialog = new Form
+        {
+            Text = title, FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false,
             ShowInTaskbar = false, BackColor = Ui.Background, ForeColor = Ui.Text, Font = Ui.Body()
         };
@@ -604,38 +720,37 @@ internal sealed class MainForm : Form
         dialog.AutoScaleMode = AutoScaleMode.Dpi;
         dialog.AutoSize = true;
         dialog.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        var content = new TableLayoutPanel
+        content = new TableLayoutPanel
         {
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill,
-            Padding = new Padding(20), ColumnCount = 1, RowCount = 3, Margin = new Padding(0)
+            Padding = new Padding(20), ColumnCount = 1, RowCount = rows, Margin = new Padding(0)
         };
-        var title = Ui.Label("PedalShaper", Ui.Accent, 20, true);
-        title.Margin = new Padding(0, 0, 0, 4);
-        var version = Ui.Label(Language.Text($"版本 {UpdateService.CurrentVersion} · Windows x64",
-            $"Version {UpdateService.CurrentVersion} · Windows x64"), Ui.Muted);
-        version.Margin = new Padding(0, 0, 0, 16);
-        content.Controls.Add(title, 0, 0);
-        content.Controls.Add(version, 0, 1);
-
-        var github = Ui.Button(Language.Text("GitHub 下载", "GitHub releases"), 122);
-        var gitee = Ui.Button(Language.Text("Gitee 下载", "Gitee releases"), 122);
-        var close = Ui.Button(Language.Text("关闭", "Close"), 85);
-        github.Click += (_, _) => OpenWebPage(dialog, UpdateService.ReleasesUrl, github.Text);
-        gitee.Click += (_, _) => OpenWebPage(dialog, UpdateService.MirrorReleasesUrl, gitee.Text);
-        close.DialogResult = DialogResult.OK;
-        var links = Ui.Flow();
-        links.AutoSize = true;
-        links.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-        foreach (var button in new[] { github, gitee, close })
-        {
-            button.MinimumSize = button.Size;
-            button.Padding = new Padding(8, 3, 8, 3);
-            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            button.AutoSize = true;
-        }
-        links.Controls.AddRange([github, gitee, close]);
-        content.Controls.Add(links, 0, 2);
         dialog.Controls.Add(content);
+        return dialog;
+    }
+
+    private static FlowLayoutPanel InfoRow(params Control[] controls)
+    {
+        var row = Ui.Flow();
+        row.AutoSize = true;
+        row.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        row.Controls.AddRange(controls);
+        return row;
+    }
+
+    private static Button InfoButton(string text, int width)
+    {
+        var button = Ui.Button(text, width);
+        button.MinimumSize = button.Size;
+        button.Padding = new Padding(8, 3, 8, 3);
+        button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        button.AutoSize = true;
+        return button;
+    }
+
+    private void ShowInfoDialog(Form dialog, Button close)
+    {
+        close.DialogResult = DialogResult.OK;
         dialog.AcceptButton = dialog.CancelButton = close;
         dialog.ActiveControl = close;
         dialog.ResumeLayout(true);
@@ -661,14 +776,27 @@ internal sealed class MainForm : Form
     {
         if (previewOnly) return;
         dirty = true;
+        if (showSaved)
+        {
+            showSaved = false;
+            RefreshSaveStatus();
+        }
         saveTimer.Stop();
         saveTimer.Start();
     }
 
-    private void FlushPreferences()
+    private void RefreshSaveStatus()
+    {
+        saveStatus.Text = savingError
+            ? Language.Text("读取或保存设置失败", "Could not read or save settings")
+            : showSaved ? Language.Text("设置已保存", "Settings saved") : "";
+        saveStatus.ForeColor = savingError ? Ui.Amber : Ui.Accent;
+    }
+
+    private bool FlushPreferences(bool force = false)
     {
         saveTimer.Stop();
-        if (!dirty) return;
+        if (!dirty && !force) return !savingError;
         preferences.Devices[selectedDevice] = settings;
         preferences = preferences with
         {
@@ -685,6 +813,8 @@ internal sealed class MainForm : Form
         {
             savingError = true;
         }
+        RefreshSaveStatus();
+        return !savingError;
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

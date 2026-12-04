@@ -13,10 +13,10 @@ internal sealed record ReleaseVersion(Version Version, long? Size, bool FromMirr
 internal sealed class UpdateService(HttpClient client, string publicKey)
 {
     public const string Repository = "BBin17/pedalshaper";
-    public const string SponsorUrl = "https://github.com/" + Repository + "#sponsor";
     public const string ReleasesUrl = "https://github.com/" + Repository + "/releases";
+    public const string LicenseUrl = "https://github.com/" + Repository + "/blob/main/LICENSE";
     private const string MirrorRepository = "bbin17/pedalshaper-updates";
-    public const string MirrorReleasesUrl = "https://gitee.com/" + MirrorRepository + "/releases";
+    private const string MirrorReleasesUrl = "https://gitee.com/" + MirrorRepository + "/releases";
     private const string Api = "https://api.github.com/repos/" + Repository + "/releases";
     private const string MirrorApi = "https://gitee.com/api/v5/repos/" + MirrorRepository + "/releases";
     private const string Manifest = "SHA256SUMS.txt";
@@ -40,14 +40,26 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
 
     public async Task<ReleaseVersion?> CheckAsync(CancellationToken lifetime)
     {
+        ReleaseVersion? primary;
         try
         {
-            return await ReadReleaseAsync(Api + "/latest", false, lifetime);
+            primary = await ReadReleaseAsync(Api + "/latest", false, lifetime);
         }
-        catch (Exception ex) when (!lifetime.IsCancellationRequested &&
-            (IsSourceUnavailable(ex) || ex is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException))
+        catch (Exception ex) when (!lifetime.IsCancellationRequested && IsCheckFailure(ex))
         {
             return await ReadReleaseAsync(MirrorApi + "/latest", true, lifetime);
+        }
+
+        if (primary is not null) return primary;
+
+        // The mirror may already have the release while GitHub still returns older metadata.
+        try
+        {
+            return await ReadReleaseAsync(MirrorApi + "/latest", true, lifetime);
+        }
+        catch (Exception ex) when (!lifetime.IsCancellationRequested && IsCheckFailure(ex))
+        {
+            return null;
         }
     }
 
@@ -55,7 +67,7 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
         limit.CancelAfter(TimeSpan.FromSeconds(20));
-        using var response = await OpenAsync(url, limit.Token);
+        using var response = await OpenAsync(url, limit.Token, revalidate: true);
         using var json = JsonDocument.Parse(await ReadSmallAsync(response, 1024 * 1024, limit.Token));
         var root = json.RootElement;
         var isDraft = fromMirror
@@ -184,10 +196,14 @@ internal sealed class UpdateService(HttpClient client, string publicKey)
     private static bool IsSourceUnavailable(Exception error) =>
         error is HttpRequestException or HttpIOException or OperationCanceledException;
 
-    private async Task<HttpResponseMessage> OpenAsync(string url, CancellationToken token)
+    private static bool IsCheckFailure(Exception error) => IsSourceUnavailable(error) ||
+        error is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException;
+
+    private async Task<HttpResponseMessage> OpenAsync(string url, CancellationToken token, bool revalidate = false)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd($"HePedalCurves/{CurrentVersion}");
+        if (revalidate) request.Headers.CacheControl = new() { NoCache = true };
         return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
     }
 

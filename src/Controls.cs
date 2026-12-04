@@ -304,7 +304,7 @@ internal sealed class CurveControl : Control
             TextRenderer.DrawText(g, text, ticks, new Rectangle((int)bottom.X - Px(26), (int)bounds.Bottom + Px(5), Px(52), Px(24)),
                 Ui.Muted, TextFormatFlags.HorizontalCenter);
         }
-        g.DrawLine(reference, At(0, 0), At(1, 1));
+        g.DrawLines(reference, [At(0, 0), lowerEdge, At(curve.InputAt(1), 1), At(1, 1)]);
         TextRenderer.DrawText(g, Language.Text("踏板输入", "Pedal input"), labelFont,
             new Rectangle((int)bounds.Left, Height - Px(25), (int)bounds.Width, Px(24)), Ui.Muted,
             TextFormatFlags.HorizontalCenter);

@@ -178,8 +178,8 @@ internal sealed class InputEngine : IDisposable
                     {
                         lostToken = active.ArmToken;
                         outputError = ex is VJoyException known ? known.Description :
-                            new("无法加载接口。请安装 x64 版 vJoy，再打开本程序。",
-                                "Cannot load vJoy. Install x64 vJoy and reopen the app.");
+                            new("游戏输出需安装 x64 vJoy。校准和预览仍可用。",
+                                "Game output needs x64 vJoy. Calibration and preview still work.");
                         ReleaseOutput();
                     }
                 }
