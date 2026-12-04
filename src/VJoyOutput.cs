@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -18,7 +19,8 @@ internal sealed class VJoyOutput : IDisposable
     private readonly uint id;
     private readonly (int Min, int Max)[] ranges;
     private bool acquired;
-    private bool timerAdjusted;
+    private (int X, int Y, int Z) lastSent;
+    private long nextRefresh;
 
     static VJoyOutput() =>
         NativeLibrary.SetDllImportResolver(typeof(VJoyOutput).Assembly, ResolveLibrary);
@@ -41,12 +43,11 @@ internal sealed class VJoyOutput : IDisposable
             throw new VJoyException($"无法取得 vJoy 设备 {id}。请检查它是否正被使用。",
                 $"Cannot acquire vJoy device {id}. Check whether it is in use.");
         acquired = true;
-        if (!Write(0, 0, 0))
+        if (!Write(0, 0, 0, force: true))
         {
             Dispose();
             throw new VJoyException("无法初始化 vJoy 的三根轴。", "Cannot initialize the three vJoy axes.");
         }
-        timerAdjusted = TimeBeginPeriod(1) == 0;
     }
 
     private (int Min, int Max) ReadRange(uint axis)
@@ -58,12 +59,20 @@ internal sealed class VJoyOutput : IDisposable
             $"Enable X, Y and Z for device {id} in Configure vJoy.");
     }
 
-    public bool Write(double throttle, double brake, double clutch)
+    public bool Write(double throttle, double brake, double clutch, bool force = false)
     {
-        bool x = SetAxis(ToAxis(throttle, 0), id, X);
-        bool y = SetAxis(ToAxis(brake, 1), id, Y);
-        bool z = SetAxis(ToAxis(clutch, 2), id, Z);
-        return x && y && z;
+        var current = (X: ToAxis(throttle, 0), Y: ToAxis(brake, 1), Z: ToAxis(clutch, 2));
+        long now = Stopwatch.GetTimestamp();
+        // Periodic writes also detect a lost vJoy device while the pedals are stationary.
+        bool refresh = force || now >= nextRefresh;
+        bool x = (!refresh && current.X == lastSent.X) || SetAxis(current.X, id, X);
+        bool y = (!refresh && current.Y == lastSent.Y) || SetAxis(current.Y, id, Y);
+        bool z = (!refresh && current.Z == lastSent.Z) || SetAxis(current.Z, id, Z);
+        if (!(x && y && z)) return false;
+
+        lastSent = current;
+        if (refresh) nextRefresh = now + Stopwatch.Frequency / 10;
+        return true;
     }
 
     private int ToAxis(double value, int axis)
@@ -74,23 +83,10 @@ internal sealed class VJoyOutput : IDisposable
 
     public void Dispose()
     {
-        try
-        {
-            if (acquired)
-            {
-                acquired = false;
-                try { Write(0, 0, 0); }
-                finally { RelinquishVJD(id); }
-            }
-        }
-        finally
-        {
-            if (timerAdjusted)
-            {
-                timerAdjusted = false;
-                TimeEndPeriod(1);
-            }
-        }
+        if (!acquired) return;
+        acquired = false;
+        try { Write(0, 0, 0, force: true); }
+        finally { RelinquishVJD(id); }
     }
 
     private static IntPtr ResolveLibrary(string name, Assembly assembly, DllImportSearchPath? searchPath)
@@ -118,12 +114,6 @@ internal sealed class VJoyOutput : IDisposable
         }
         throw new DllNotFoundException(Library);
     }
-
-    [DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
-    private static extern uint TimeBeginPeriod(uint period);
-
-    [DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
-    private static extern uint TimeEndPeriod(uint period);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -27,6 +27,7 @@ internal sealed class InputEngine : IDisposable
 {
     private readonly Thread thread;
     private readonly ManualResetEventSlim stop = new(false);
+    private readonly InputWait wait;
     private readonly IntPtr window;
     private EngineRequest request = new(Guid.Empty, DeviceSettings.Default, 1, 0);
     private EngineSample sample = EngineSample.Empty;
@@ -34,13 +35,18 @@ internal sealed class InputEngine : IDisposable
     public InputEngine(IntPtr window)
     {
         this.window = window;
+        wait = new InputWait(stop.WaitHandle);
         thread = new Thread(Run) { IsBackground = true, Name = "踏板输入与输出" };
         thread.Start();
     }
 
     public EngineSample Sample => Volatile.Read(ref sample);
 
-    public void Apply(EngineRequest value) => Volatile.Write(ref request, value);
+    public void Apply(EngineRequest value)
+    {
+        Volatile.Write(ref request, value);
+        wait.ConfigurationChanged.Set();
+    }
 
     public static InputDevice[] Discover()
     {
@@ -58,6 +64,7 @@ internal sealed class InputEngine : IDisposable
     {
         IDirectInput8? directInput = null;
         IDirectInputDevice8? physical = null;
+        bool deviceNotification = false;
         VJoyOutput? output = null;
         var state = new JoystickState();
         var currentDevice = Guid.Empty;
@@ -74,6 +81,19 @@ internal sealed class InputEngine : IDisposable
             outputToken = 0;
         }
 
+        void ReleasePhysical()
+        {
+            if (physical is null) return;
+            if (deviceNotification)
+            {
+                physical.Unacquire();
+                physical.SetEventNotification(null);
+            }
+            physical.Dispose();
+            physical = null;
+            deviceNotification = false;
+        }
+
         try
         {
             while (!stop.IsSet)
@@ -82,8 +102,7 @@ internal sealed class InputEngine : IDisposable
                 if (active.Device != currentDevice)
                 {
                     ReleaseOutput();
-                    physical?.Dispose();
-                    physical = null;
+                    ReleasePhysical();
                     currentDevice = active.Device;
                     retryAt = 0;
                     inputError = null;
@@ -97,7 +116,7 @@ internal sealed class InputEngine : IDisposable
                 if (currentDevice == Guid.Empty)
                 {
                     Volatile.Write(ref sample, EngineSample.Empty);
-                    stop.Wait(35);
+                    wait.WaitForConfiguration(35);
                     continue;
                 }
 
@@ -106,7 +125,7 @@ internal sealed class InputEngine : IDisposable
                     if (physical is null && Stopwatch.GetTimestamp() >= retryAt)
                     {
                         directInput ??= DInput.DirectInput8Create();
-                        physical = OpenPhysical(directInput, currentDevice);
+                        physical = OpenPhysical(directInput, currentDevice, out deviceNotification);
                     }
 
                     if (physical is not null)
@@ -118,8 +137,7 @@ internal sealed class InputEngine : IDisposable
                 }
                 catch (Exception ex) when (IsInputError(ex))
                 {
-                    physical?.Dispose();
-                    physical = null;
+                    ReleasePhysical();
                     retryAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
                     inputError = new($"读不到踏板，请检查 USB 连接（0x{ex.HResult:X8}）。",
                         $"Cannot read pedals. Check the USB connection (0x{ex.HResult:X8}).");
@@ -136,7 +154,7 @@ internal sealed class InputEngine : IDisposable
                 {
                     Volatile.Write(ref sample, new(currentDevice, false, default, default, default, default,
                         false, inputError, outputError));
-                    stop.Wait(25);
+                    wait.WaitForConfiguration(25);
                     continue;
                 }
 
@@ -168,7 +186,7 @@ internal sealed class InputEngine : IDisposable
 
                 Volatile.Write(ref sample, new(currentDevice, true, axes, throttle, brake, clutch,
                     output is not null, inputError, outputError));
-                stop.Wait(output is null ? 12 : 4);
+                wait.WaitForInput(output is not null, deviceNotification);
             }
         }
         catch (Exception ex) when (IsInputError(ex))
@@ -180,7 +198,7 @@ internal sealed class InputEngine : IDisposable
         finally
         {
             ReleaseOutput();
-            physical?.Dispose();
+            ReleasePhysical();
             directInput?.Dispose();
         }
     }
@@ -189,18 +207,25 @@ internal sealed class InputEngine : IDisposable
         ex is SharpGenException or InvalidOperationException or System.Runtime.InteropServices.COMException
             or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException;
 
-    private IDirectInputDevice8 OpenPhysical(IDirectInput8 directInput, Guid id)
+    private IDirectInputDevice8 OpenPhysical(IDirectInput8 directInput, Guid id, out bool deviceNotification)
     {
         var device = directInput.CreateDevice(id);
+        deviceNotification = false;
         try
         {
             device.SetDataFormat<RawJoystickState>().CheckError();
             device.SetCooperativeLevel(window, CooperativeLevel.Background | CooperativeLevel.NonExclusive).CheckError();
+            wait.DeviceChanged.Reset();
+            var notification = device.SetEventNotification(wait.DeviceChanged);
+            deviceNotification = notification.Code == 0;
+            if (notification.Success && !deviceNotification)
+                device.SetEventNotification(null);
             device.Acquire().CheckError();
             return device;
         }
         catch
         {
+            if (deviceNotification) device.SetEventNotification(null);
             device.Dispose();
             throw;
         }
@@ -210,6 +235,7 @@ internal sealed class InputEngine : IDisposable
     {
         stop.Set();
         thread.Join();
+        wait.Dispose();
         stop.Dispose();
     }
 }
