@@ -139,7 +139,11 @@ internal sealed class MainForm : Form
         headerActions = Ui.Flow();
         headerActions.Padding = new Padding(0, 5, 0, 0);
         headerActions.FlowDirection = FlowDirection.RightToLeft;
-        headerActions.Controls.AddRange([language, support, about, update]);
+        headerActions.Controls.AddRange([about, language, support, update]);
+        update.TabIndex = 0;
+        support.TabIndex = 1;
+        language.TabIndex = 2;
+        about.TabIndex = 3;
         header.Controls.Add(headerActions, 1, 0);
         page.Controls.Add(header, 0, 0);
 
@@ -591,18 +595,27 @@ internal sealed class MainForm : Form
         using var dialog = new Form
         {
             Text = Language.Text("关于 PedalShaper", "About PedalShaper"),
-            AutoScaleDimensions = new SizeF(96, 96), AutoScaleMode = AutoScaleMode.Dpi,
-            ClientSize = new Size(442, 167), FormBorderStyle = FormBorderStyle.FixedDialog,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent, MinimizeBox = false, MaximizeBox = false,
             ShowInTaskbar = false, BackColor = Ui.Background, ForeColor = Ui.Text, Font = Ui.Body()
         };
-        var content = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(20), ColumnCount = 1, RowCount = 3 };
-        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 41));
-        content.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        content.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        content.Controls.Add(Ui.Label("PedalShaper", Ui.Accent, 20, true), 0, 0);
-        content.Controls.Add(Ui.Label(Language.Text($"版本 {UpdateService.CurrentVersion} · Windows x64",
-            $"Version {UpdateService.CurrentVersion} · Windows x64"), Ui.Muted), 0, 1);
+        dialog.SuspendLayout();
+        dialog.AutoScaleDimensions = new SizeF(96, 96);
+        dialog.AutoScaleMode = AutoScaleMode.Dpi;
+        dialog.AutoSize = true;
+        dialog.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        var content = new TableLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Fill,
+            Padding = new Padding(20), ColumnCount = 1, RowCount = 3, Margin = new Padding(0)
+        };
+        var title = Ui.Label("PedalShaper", Ui.Accent, 20, true);
+        title.Margin = new Padding(0, 0, 0, 4);
+        var version = Ui.Label(Language.Text($"版本 {UpdateService.CurrentVersion} · Windows x64",
+            $"Version {UpdateService.CurrentVersion} · Windows x64"), Ui.Muted);
+        version.Margin = new Padding(0, 0, 0, 16);
+        content.Controls.Add(title, 0, 0);
+        content.Controls.Add(version, 0, 1);
 
         var github = Ui.Button(Language.Text("GitHub 下载", "GitHub releases"), 122);
         var gitee = Ui.Button(Language.Text("Gitee 下载", "Gitee releases"), 122);
@@ -611,11 +624,21 @@ internal sealed class MainForm : Form
         gitee.Click += (_, _) => OpenWebPage(dialog, UpdateService.MirrorReleasesUrl, gitee.Text);
         close.DialogResult = DialogResult.OK;
         var links = Ui.Flow();
+        links.AutoSize = true;
+        links.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+        foreach (var button in new[] { github, gitee, close })
+        {
+            button.MinimumSize = button.Size;
+            button.Padding = new Padding(8, 3, 8, 3);
+            button.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            button.AutoSize = true;
+        }
         links.Controls.AddRange([github, gitee, close]);
         content.Controls.Add(links, 0, 2);
         dialog.Controls.Add(content);
         dialog.AcceptButton = dialog.CancelButton = close;
         dialog.ActiveControl = close;
+        dialog.ResumeLayout(true);
         dialog.ShowDialog(this);
     }
 
