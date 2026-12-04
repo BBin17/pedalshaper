@@ -1,0 +1,215 @@
+using System.Diagnostics;
+using SharpGen.Runtime;
+using Vortice.DirectInput;
+
+namespace HePedalCurves;
+
+internal sealed record InputDevice(Guid Id, string Name)
+{
+    public override string ToString() => Name;
+}
+
+internal sealed record EngineRequest(Guid Device, DeviceSettings Settings, uint OutputId, long ArmToken);
+
+internal sealed record EngineSample(
+    Guid Device, bool Connected, AxisValues Axes, PedalReading Throttle, PedalReading Brake,
+    PedalReading Clutch, bool OutputActive, Bilingual? InputError = null, Bilingual? OutputError = null)
+{
+    public static EngineSample Empty => new(Guid.Empty, false, default, default, default, default, false);
+
+    public PedalReading Get(Pedal pedal) => pedal switch
+    {
+        Pedal.Throttle => Throttle, Pedal.Brake => Brake, _ => Clutch
+    };
+}
+
+internal sealed class InputEngine : IDisposable
+{
+    private readonly Thread thread;
+    private readonly ManualResetEventSlim stop = new(false);
+    private readonly IntPtr window;
+    private EngineRequest request = new(Guid.Empty, DeviceSettings.Default, 1, 0);
+    private EngineSample sample = EngineSample.Empty;
+
+    public InputEngine(IntPtr window)
+    {
+        this.window = window;
+        thread = new Thread(Run) { IsBackground = true, Name = "踏板输入与输出" };
+        thread.Start();
+    }
+
+    public EngineSample Sample => Volatile.Read(ref sample);
+
+    public void Apply(EngineRequest value) => Volatile.Write(ref request, value);
+
+    public static InputDevice[] Discover()
+    {
+        using var directInput = DInput.DirectInput8Create();
+        return directInput.GetDevices(DeviceClass.GameControl, DeviceEnumerationFlags.AttachedOnly)
+            .Where(device => !device.ProductName.Contains("vJoy", StringComparison.OrdinalIgnoreCase) &&
+                !device.InstanceName.Contains("vJoy", StringComparison.OrdinalIgnoreCase))
+            .Select(device => new InputDevice(device.InstanceGuid,
+                string.IsNullOrWhiteSpace(device.InstanceName) ? device.ProductName : device.InstanceName))
+            .OrderBy(device => device.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToArray();
+    }
+
+    private void Run()
+    {
+        IDirectInput8? directInput = null;
+        IDirectInputDevice8? physical = null;
+        VJoyOutput? output = null;
+        var state = new JoystickState();
+        var currentDevice = Guid.Empty;
+        var retryAt = 0L;
+        var lostToken = 0L;
+        var outputToken = 0L;
+        Bilingual? inputError = null;
+        Bilingual? outputError = null;
+
+        void ReleaseOutput()
+        {
+            output?.Dispose();
+            output = null;
+            outputToken = 0;
+        }
+
+        try
+        {
+            while (!stop.IsSet)
+            {
+                var active = Volatile.Read(ref request);
+                if (active.Device != currentDevice)
+                {
+                    ReleaseOutput();
+                    physical?.Dispose();
+                    physical = null;
+                    currentDevice = active.Device;
+                    retryAt = 0;
+                    inputError = null;
+                }
+
+                if (active.ArmToken != outputToken)
+                    ReleaseOutput();
+                if (active.ArmToken == 0 || active.ArmToken != lostToken)
+                    outputError = null;
+
+                if (currentDevice == Guid.Empty)
+                {
+                    Volatile.Write(ref sample, EngineSample.Empty);
+                    stop.Wait(35);
+                    continue;
+                }
+
+                try
+                {
+                    if (physical is null && Stopwatch.GetTimestamp() >= retryAt)
+                    {
+                        directInput ??= DInput.DirectInput8Create();
+                        physical = OpenPhysical(directInput, currentDevice);
+                    }
+
+                    if (physical is not null)
+                    {
+                        physical.Poll().CheckError();
+                        physical.GetCurrentJoystickState(ref state);
+                        inputError = null;
+                    }
+                }
+                catch (Exception ex) when (IsInputError(ex))
+                {
+                    physical?.Dispose();
+                    physical = null;
+                    retryAt = Stopwatch.GetTimestamp() + Stopwatch.Frequency;
+                    inputError = new($"读不到踏板，请检查 USB 连接（0x{ex.HResult:X8}）。",
+                        $"Cannot read pedals. Check the USB connection (0x{ex.HResult:X8}).");
+                    if (active.ArmToken != 0)
+                    {
+                        lostToken = active.ArmToken;
+                        outputError = new("踏板连接中断。重新连接后可启动输出。",
+                            "Pedals disconnected. Restart output after reconnecting.");
+                        ReleaseOutput();
+                    }
+                }
+
+                if (physical is null)
+                {
+                    Volatile.Write(ref sample, new(currentDevice, false, default, default, default, default,
+                        false, inputError, outputError));
+                    stop.Wait(25);
+                    continue;
+                }
+
+                var axes = new AxisValues(state.X, state.Y, state.Z, state.RotationX, state.RotationY,
+                    state.RotationZ, state.Sliders[0], state.Sliders[1]);
+                var throttle = active.Settings.Throttle.Read(axes);
+                var brake = active.Settings.Brake.Read(axes);
+                var clutch = active.Settings.Clutch.Read(axes);
+
+                if (active.ArmToken != 0 && active.ArmToken != lostToken && active.Settings.Ready)
+                {
+                    try
+                    {
+                        output ??= new VJoyOutput(active.OutputId);
+                        outputToken = active.ArmToken;
+                        if (!output.Write(throttle.Output, brake.Output, clutch.Output))
+                            throw new VJoyException("vJoy 写入失败，已停止输出。", "vJoy write failed. Output stopped.");
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or DllNotFoundException or
+                        EntryPointNotFoundException or BadImageFormatException)
+                    {
+                        lostToken = active.ArmToken;
+                        outputError = ex is VJoyException known ? known.Description :
+                            new("无法加载接口。请安装 x64 版 vJoy，再打开本程序。",
+                                "Cannot load vJoy. Install x64 vJoy and reopen the app.");
+                        ReleaseOutput();
+                    }
+                }
+
+                Volatile.Write(ref sample, new(currentDevice, true, axes, throttle, brake, clutch,
+                    output is not null, inputError, outputError));
+                stop.Wait(output is null ? 12 : 4);
+            }
+        }
+        catch (Exception ex) when (IsInputError(ex))
+        {
+            Volatile.Write(ref sample, new(currentDevice, false, default, default, default, default, false,
+                new Bilingual($"踏板读数已停止（0x{ex.HResult:X8}）。请重新打开本程序。",
+                    $"Input stopped (0x{ex.HResult:X8}). Reopen the app.")));
+        }
+        finally
+        {
+            ReleaseOutput();
+            physical?.Dispose();
+            directInput?.Dispose();
+        }
+    }
+
+    private static bool IsInputError(Exception ex) =>
+        ex is SharpGenException or InvalidOperationException or System.Runtime.InteropServices.COMException
+            or DllNotFoundException or EntryPointNotFoundException or BadImageFormatException;
+
+    private IDirectInputDevice8 OpenPhysical(IDirectInput8 directInput, Guid id)
+    {
+        var device = directInput.CreateDevice(id);
+        try
+        {
+            device.SetDataFormat<RawJoystickState>().CheckError();
+            device.SetCooperativeLevel(window, CooperativeLevel.Background | CooperativeLevel.NonExclusive).CheckError();
+            device.Acquire().CheckError();
+            return device;
+        }
+        catch
+        {
+            device.Dispose();
+            throw;
+        }
+    }
+
+    public void Dispose()
+    {
+        stop.Set();
+        thread.Join();
+        stop.Dispose();
+    }
+}

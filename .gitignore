@@ -1,0 +1,11 @@
+bin/
+obj/
+artifacts/
+*.user
+*.local.*
+*.pem
+!assets/UpdatePublicKey.pem
+*.key
+*.pfx
+.env*
+.DS_Store

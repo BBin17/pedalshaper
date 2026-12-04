@@ -1,0 +1,38 @@
+# HE 踏板曲线 · HE Pedal Curves
+
+给老款 Heusinkveld Pro 和使用原装控制盒的 Ultimate 用的 Windows 踏板曲线工具。油门、刹车、离合各有独立的实时读数、可拖动曲线、预设和死区。中英文界面可即时切换。
+
+[下载 Windows x64 安装包](https://github.com/BBin17/he-pedal-curves/releases/latest) · [English](#english) · [赞助](#sponsor)
+
+## 使用
+
+1. 打开 HE 踏板曲线，在下拉框选控制盒。点「校准踏板」，分别记录松开和踩到目标上限的位置。两踏板套装可以跳过离合。
+2. 选择踏板，拖动方点调整曲线。模拟滑块可以在踏板未连接或未校准时试曲线。配置按设备自动保存。
+3. 游戏输出需要安装 [签名版 vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0)。在 Configure vJoy 中为一个专用虚拟设备打开 X、Y、Z，选同一个设备编号，然后点「启动游戏输出」。
+4. 在游戏中把油门、刹车、离合分别绑定到 vJoy 的 X、Y、Z 轴。游戏内曲线设为线性。如果游戏自动选中实体踏板，可以用 [HidHide](https://github.com/nefarius/HidHide/releases) 只对游戏隐藏实体设备，并允许 HE 踏板曲线读取它。
+
+驾驶时保持程序运行。原控制盒照常连接，踏板力量与行程由硬件决定。「检查更新」读取 GitHub 正式版，安装程序通过项目公钥签名和 SHA-256 校验后才可启动。
+
+当前版本的 Windows 界面可脱离硬件体验。HE 实物与 vJoy 联动依赖各自的 Windows 驱动，参见 Release 的验收说明。
+
+## English
+
+An independent Windows x64 tool for Heusinkveld Pro and classic Ultimate pedals with their original controller. Set a separate response curve and end deadzones for each pedal, and save settings per controller. Switch languages using the button in the top-right corner.
+
+Select and calibrate the pedal controller, then drag the curve points or pick a preset. For game output, install [signed vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0), enable X, Y and Z on a dedicated vJoy device, select its number in the app and start game output. Bind throttle, brake and clutch to vJoy X, Y and Z respectively. vJoy forwards the adjusted sensor reading to the game while the program is running.
+
+The app checks GitHub stable releases on request. It verifies the signed installer checksum before opening the installer.
+
+## Sponsor
+
+如果这个工具对你有帮助，欢迎支持后续开发。 Sponsorship is optional.
+
+| 微信支付 · WeChat Pay | 支付宝 · Alipay |
+| --- | --- |
+| <img src="https://raw.githubusercontent.com/BBin17/r3e-zh-tool/b5fea76aaab1cde6e92ce8f53f2dd9dd7e63c0c3/docs/images/donate/wechat-card.png" alt="微信支付赞助二维码" width="250"> | <img src="https://raw.githubusercontent.com/BBin17/r3e-zh-tool/b5fea76aaab1cde6e92ce8f53f2dd9dd7e63c0c3/docs/images/donate/alipay-card.png" alt="支付宝赞助二维码" width="250"> |
+
+## Build and license
+
+Build with .NET 10 SDK. Run `dotnet build -c Release` or `bash tools/prepare-release.sh` for a self-contained Windows x64 distribution. Compile `installer/Setup.iss` with Inno Setup 6 on Windows. See [release instructions](docs/release.md).
+
+Source code is available under the [MIT License](LICENSE). Third-party components retain their own notices. Heusinkveld is used to describe compatible hardware. HE Pedal Curves is a community tool.
