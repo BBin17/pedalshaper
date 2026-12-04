@@ -12,9 +12,15 @@ internal sealed class VJoyException(string chinese, string english) : InvalidOpe
 internal sealed class VJoyOutput : IDisposable
 {
     private const string Library = "vJoyInterface.dll";
-    private const uint X = 0x30;
-    private const uint Y = 0x31;
-    private const uint Z = 0x32;
+    private const uint X = 0x30, Y = 0x31, Z = 0x32;
+    private const int DeviceLimit = 16;
+    private enum DeviceStatus { Owned, Free, Busy, Missing, Unknown }
+
+    // Shared with Setup.iss; available slot numbers are returned as 32 + device number.
+    private const int ProbeMissingDriver = 10;
+    private const int ProbeDisabled = 11;
+    private const int ProbeNoSlot = 12;
+    private const int ProbeSlotBase = 32;
     private static IntPtr libraryHandle;
     private readonly uint id;
     private readonly (int Min, int Max)[] ranges;
@@ -25,23 +31,12 @@ internal sealed class VJoyOutput : IDisposable
     static VJoyOutput() =>
         NativeLibrary.SetDllImportResolver(typeof(VJoyOutput).Assembly, ResolveLibrary);
 
-    public VJoyOutput(uint id)
+    public uint DeviceId => id;
+
+    private VJoyOutput(uint id, (int Min, int Max)[] ranges)
     {
         this.id = id;
-        if (!vJoyEnabled())
-            throw new VJoyException("vJoy 驱动未启用。请先确认驱动状态。", "The vJoy driver is disabled. Check its status.");
-
-        var status = GetVJDStatus(id);
-        if (status == 2)
-            throw new VJoyException($"vJoy 设备 {id} 正忙。请换一个设备编号。", $"vJoy device {id} is busy. Select another device.");
-        if (status is not (0 or 1))
-            throw new VJoyException($"找不到 vJoy 设备 {id}。请在 Configure vJoy 中启用它。",
-                $"vJoy device {id} is missing. Enable it in Configure vJoy.");
-
-        ranges = [ReadRange(X), ReadRange(Y), ReadRange(Z)];
-        if (!AcquireVJD(id))
-            throw new VJoyException($"无法取得 vJoy 设备 {id}。请检查它是否正被使用。",
-                $"Cannot acquire vJoy device {id}. Check whether it is in use.");
+        this.ranges = ranges;
         acquired = true;
         if (!Write(0, 0, 0, force: true))
         {
@@ -50,13 +45,73 @@ internal sealed class VJoyOutput : IDisposable
         }
     }
 
-    private (int Min, int Max) ReadRange(uint axis)
+    public static VJoyOutput Open(uint preferred)
     {
-        if (GetVJDAxisExist(id, axis) && GetVJDAxisMin(id, axis, out int min) &&
-            GetVJDAxisMax(id, axis, out int max) && max > min)
-            return (min, max);
-        throw new VJoyException($"请在 Configure vJoy 为设备 {id} 启用 X、Y、Z 轴。",
-            $"Enable X, Y and Z for device {id} in Configure vJoy.");
+        if (!vJoyEnabled())
+            throw new VJoyException("虚拟踏板驱动未启用。请检查安装状态。", "The virtual pedal driver is disabled. Check its installation.");
+
+        bool busy = false;
+        foreach (uint id in CandidateIds(preferred))
+        {
+            var status = GetVJDStatus(id);
+            if (status is DeviceStatus.Missing or DeviceStatus.Unknown) continue;
+            var ranges = ReadRanges(id);
+            if (ranges is null) continue;
+            if (status != DeviceStatus.Busy && AcquireVJD(id)) return new VJoyOutput(id, ranges);
+            busy = true;
+            // Once a device is selected, keep the user's game binding if another program takes it.
+            if (id == preferred) break;
+        }
+
+        if (busy)
+            throw new VJoyException("虚拟踏板设备正在使用中。关闭占用它的程序后重试。",
+                "The virtual pedal device is in use. Close the other program and try again.");
+        throw new VJoyException("找不到可用的虚拟踏板。请重新运行安装包并勾选「游戏输出」。",
+            "No compatible virtual pedal was found. Run Setup and select Game output.");
+    }
+
+    public static int ProbeForSetup()
+    {
+        try
+        {
+            if (!vJoyEnabled()) return ProbeDisabled;
+            int vacant = 0;
+            foreach (uint id in CandidateIds(0))
+            {
+                var status = GetVJDStatus(id);
+                if (status is DeviceStatus.Owned or DeviceStatus.Free or DeviceStatus.Busy &&
+                    ReadRanges(id) is not null)
+                    return 0;
+                if (status == DeviceStatus.Missing && vacant == 0) vacant = (int)id;
+            }
+            return vacant == 0 ? ProbeNoSlot : ProbeSlotBase + vacant;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            return ProbeMissingDriver;
+        }
+    }
+
+    private static IEnumerable<uint> CandidateIds(uint preferred)
+    {
+        if (preferred is >= 1 and <= DeviceLimit) yield return preferred;
+        for (uint id = 1; id <= DeviceLimit; id++)
+            if (id != preferred) yield return id;
+    }
+
+    private static (int Min, int Max)[]? ReadRanges(uint id)
+    {
+        uint[] axes = [X, Y, Z];
+        var ranges = new (int Min, int Max)[axes.Length];
+        for (var i = 0; i < axes.Length; i++)
+        {
+            var axis = axes[i];
+            if (!GetVJDAxisExist(id, axis) || !GetVJDAxisMin(id, axis, out var min) ||
+                !GetVJDAxisMax(id, axis, out var max) || max <= min)
+                return null;
+            ranges[i] = (min, max);
+        }
+        return ranges;
     }
 
     public bool Write(double throttle, double brake, double clutch, bool force = false)
@@ -120,7 +175,7 @@ internal sealed class VJoyOutput : IDisposable
     private static extern bool vJoyEnabled();
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
-    private static extern int GetVJDStatus(uint id);
+    private static extern DeviceStatus GetVJDStatus(uint id);
 
     [DllImport(Library, CallingConvention = CallingConvention.Cdecl)]
     [return: MarshalAs(UnmanagedType.Bool)]

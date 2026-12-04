@@ -4,6 +4,25 @@ cd "$(dirname "$0")/.."
 "${DOTNET_EXE:-dotnet}" publish -c Release -r win-x64 --self-contained true \
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true \
   -p:DebugType=None -o artifacts/publish
+
+driver_dir=artifacts/dependencies
+driver_file="$driver_dir/vJoySetup.exe"
+driver_sha256=ef569a3105cd301b89580f18f60c66b339e95296acf2c0dfcaf4b4bbf8ab68fe
+verify_driver() {
+  printf '%s  %s\n' "$driver_sha256" "$1" | shasum -a 256 -c -
+}
+mkdir -p "$driver_dir"
+if ! test -f "$driver_file" || ! verify_driver "$driver_file"; then
+  driver_download=$(mktemp "$driver_dir/vJoySetup.XXXXXX")
+  trap 'rm "$driver_download"' EXIT
+  curl --fail --location --silent --show-error --retry 2 --max-time 120 \
+    'https://github.com/BrunnerInnovation/vJoy/releases/download/v2.2.2.0/vJoySetup_v2.2.2.0_Win10_Win11.exe' \
+    --output "$driver_download"
+  verify_driver "$driver_download"
+  mv "$driver_download" "$driver_file"
+  trap - EXIT
+fi
+
 python3 - <<'PY'
 from pathlib import Path
 import json

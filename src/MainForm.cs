@@ -25,7 +25,6 @@ internal sealed class MainForm : Form
     private readonly Button support = Ui.Button("赞助", 83).Caption("赞助", "Sponsor");
     private readonly Button about = Ui.Button("关于", 78).Caption("关于", "About");
     private readonly Button language = Ui.Button("English", 80);
-    private readonly NumericUpDown outputId = Ui.Number(1, 16, "vJoy 设备编号");
     private readonly NumericUpDown lower = Ui.Number(0, 30, "起始死区百分比");
     private readonly NumericUpDown upper = Ui.Number(0, 30, "末端死区百分比");
     private readonly CurveControl chart = new();
@@ -90,7 +89,6 @@ internal sealed class MainForm : Form
         }
         Language.Selection = preferences.Language;
         if (preferences.Devices.TryGetValue(Guid.Empty, out var demo)) settings = demo;
-        outputId.Value = preferences.OutputId;
         foreach (var coordinate in new[] { pointInput, pointOutput })
         {
             coordinate.DecimalPlaces = 1;
@@ -248,10 +246,6 @@ internal sealed class MainForm : Form
         footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 272));
         footer.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        var outputControls = Ui.Flow();
-        Ui.AddCaption(outputControls, "vJoy 设备", "vJoy device");
-        outputControls.Controls.Add(outputId);
-        footer.Controls.Add(outputControls, 0, 0);
         var footerActions = Ui.Flow();
         footerActions.FlowDirection = FlowDirection.RightToLeft;
         footerActions.Controls.AddRange([arm, save]);
@@ -262,7 +256,8 @@ internal sealed class MainForm : Form
         outputStatus.Dock = saveStatus.Dock = DockStyle.Fill;
         saveStatus.TextAlign = ContentAlignment.MiddleRight;
         saveStatus.Margin = new Padding(0, 0, 8, 0);
-        footer.Controls.Add(outputStatus, 0, 1);
+        footer.Controls.Add(outputStatus, 0, 0);
+        footer.SetRowSpan(outputStatus, 2);
         footer.Controls.Add(saveStatus, 1, 1);
         viewport.Controls.Add(page);
         shell.Controls.Add(viewport, 0, 0);
@@ -352,7 +347,6 @@ internal sealed class MainForm : Form
         {
             if (!configuring) chart.SetPoint(chart.SelectedPoint with { Y = (double)pointOutput.Value / 100 });
         };
-        outputId.ValueChanged += (_, _) => { StopOutput(); MarkDirty(); };
         arm.Click += (_, _) => ToggleOutput();
         calibrate.Click += (_, _) => Calibrate();
         update.Click += async (_, _) => await CheckForUpdate(manual: true);
@@ -380,7 +374,6 @@ internal sealed class MainForm : Form
         Text = Language.Text("PedalShaper 踏板调校台", "PedalShaper");
         language.Text = Language.Text("English", "中文");
         devices.AccessibleName = Language.Text("输入设备", "Input device");
-        outputId.AccessibleName = Language.Text("vJoy 设备编号", "vJoy device number");
         lower.AccessibleName = Language.Text("起始死区百分比", "Start deadzone percent");
         upper.AccessibleName = Language.Text("末端死区百分比", "End deadzone percent");
         pointInput.AccessibleName = Language.Text("控制点输入百分比", "Control point input percent");
@@ -496,21 +489,25 @@ internal sealed class MainForm : Form
                     $"{AxisValues.Name(pedalMap.Axis)} calibrated") : Language.Text("待校准", "Needs calibration"),
                 connected && pedalMap is not null, sample.Get(pedal));
         }
-        axisStatus.Text = map is not null ? Language.Text($"输入 {AxisValues.Name(map.Axis)} 轴 → vJoy {Ui.Axis(selectedPedal)} 轴",
-            $"{AxisValues.Name(map.Axis)} → vJoy {Ui.Axis(selectedPedal)}") :
-            Language.Text($"输出 vJoy {Ui.Axis(selectedPedal)} 轴", $"vJoy {Ui.Axis(selectedPedal)} output");
+        axisStatus.Text = map is not null ? Language.Text($"输入 {AxisValues.Name(map.Axis)} 轴 → 游戏 {Ui.Axis(selectedPedal)} 轴",
+            $"{AxisValues.Name(map.Axis)} → game {Ui.Axis(selectedPedal)}") :
+            Language.Text($"游戏输出 {Ui.Axis(selectedPedal)} 轴", $"Game output {Ui.Axis(selectedPedal)}");
         readings.Text = reading is { } live
             ? Language.Text($"实时踩踏 {live.Input:P0}   |   输出 {live.Output:P0}", $"Live input {live.Input:P0}   |   Output {live.Output:P0}")
             : "";
         chart.ShowReading(reading);
         calibrate.Enabled = connected;
-        outputId.Enabled = armToken == 0 || sample.OutputError is not null;
+        if (connected && sample.OutputDevice != 0 && preferences.OutputId != sample.OutputDevice)
+        {
+            preferences = preferences with { OutputId = sample.OutputDevice };
+            MarkDirty();
+        }
         arm.Enabled = (connected && settings.Ready) || sample.OutputActive;
         var outputFailed = sample.Device == selectedDevice && sample.OutputError is not null;
         arm.Text = armToken != 0 && !outputFailed ? Language.Text("停止游戏输出", "Stop game output") :
             Language.Text("启动游戏输出", "Start game output");
         outputStatus.Text = sample.OutputError?.Text ?? (sample.OutputActive
-            ? Language.Text($"正在输出到 vJoy {outputId.Value}", $"Sending to vJoy {outputId.Value}")
+            ? Language.Text("在游戏中绑定 vJoy Device", "Bind vJoy Device in the game")
             : Language.Text("游戏输出已停止", "Game output stopped"));
         outputStatus.ForeColor = sample.OutputActive ? Ui.Accent : outputFailed ? Ui.Amber : Ui.Muted;
         deviceStatus.Text = discoveryError?.Text ?? (connected ? Language.Text("输入设备已连接", "Input device connected") : selectedDevice != Guid.Empty ?
@@ -770,7 +767,7 @@ internal sealed class MainForm : Form
     }
 
     private void PublishSettings() =>
-        engine?.Apply(new(selectedDevice, settings, (uint)outputId.Value, armToken));
+        engine?.Apply(new(selectedDevice, settings, preferences.OutputId, armToken));
 
     private void MarkDirty()
     {
@@ -801,7 +798,6 @@ internal sealed class MainForm : Form
         preferences = preferences with
         {
             SelectedDevice = selectedDevice == Guid.Empty ? preferences.SelectedDevice : selectedDevice,
-            OutputId = (uint)outputId.Value,
             Language = Language.Selection
         };
         try

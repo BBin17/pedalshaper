@@ -240,7 +240,7 @@ internal readonly record struct PedalReading(double Input, double Output);
 internal sealed record Preferences(Guid SelectedDevice, uint OutputId, Dictionary<Guid, DeviceSettings> Devices,
     AppLanguage Language = AppLanguage.System)
 {
-    public static Preferences Empty => new(Guid.Empty, 1, []);
+    public static Preferences Empty => new(Guid.Empty, 0, []);
 
     public static readonly string FilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -253,7 +253,7 @@ internal sealed record Preferences(Guid SelectedDevice, uint OutputId, Dictionar
         if (stored?.Devices is null) return Empty;
         return stored with
         {
-            OutputId = Math.Clamp(stored.OutputId, 1u, 16u),
+            OutputId = stored.OutputId <= 16 ? stored.OutputId : 0,
             Language = Enum.IsDefined(stored.Language) ? stored.Language : AppLanguage.System,
             Devices = stored.Devices.ToDictionary(pair => pair.Key, pair => DeviceSettings.Normalize(pair.Value))
         };

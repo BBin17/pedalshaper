@@ -13,7 +13,8 @@ internal sealed record EngineRequest(Guid Device, DeviceSettings Settings, uint 
 
 internal sealed record EngineSample(
     Guid Device, bool Connected, AxisValues Axes, PedalReading Throttle, PedalReading Brake,
-    PedalReading Clutch, bool OutputActive, Bilingual? InputError = null, Bilingual? OutputError = null)
+    PedalReading Clutch, bool OutputActive, Bilingual? InputError = null, Bilingual? OutputError = null,
+    uint OutputDevice = 0)
 {
     public static EngineSample Empty => new(Guid.Empty, false, default, default, default, default, false);
 
@@ -168,7 +169,7 @@ internal sealed class InputEngine : IDisposable
                 {
                     try
                     {
-                        output ??= new VJoyOutput(active.OutputId);
+                        output ??= VJoyOutput.Open(active.OutputId);
                         outputToken = active.ArmToken;
                         if (!output.Write(throttle.Output, brake.Output, clutch.Output))
                             throw new VJoyException("vJoy 写入失败，已停止输出。", "vJoy write failed. Output stopped.");
@@ -178,14 +179,14 @@ internal sealed class InputEngine : IDisposable
                     {
                         lostToken = active.ArmToken;
                         outputError = ex is VJoyException known ? known.Description :
-                            new("游戏输出需安装 x64 vJoy。校准和预览仍可用。",
-                                "Game output needs x64 vJoy. Calibration and preview still work.");
+                            new("请重新运行安装包并勾选「游戏输出」。校准和预览仍可用。",
+                                "Run Setup and select Game output. Calibration and preview still work.");
                         ReleaseOutput();
                     }
                 }
 
                 Volatile.Write(ref sample, new(currentDevice, true, axes, throttle, brake, clutch,
-                    output is not null, inputError, outputError));
+                    output is not null, inputError, outputError, output?.DeviceId ?? 0));
                 wait.WaitForInput(output is not null, deviceNotification);
             }
         }
